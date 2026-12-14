@@ -9,7 +9,7 @@ library(fetwfe)
 
 ## -----------------------------------------------------------------------------
 sim_coefs <- genCoefs(
-  R         = 3,
+  G         = 3,
   T         = 6,
   d         = 2,
   density   = 0.5,
@@ -21,12 +21,14 @@ sim_data <- simulateData(
   sim_coefs,
   N            = 120,
   sig_eps_sq   = 1,
-  sig_eps_c_sq = 1
+  sig_eps_c_sq = 1,
+  seed         = 20260510
 )
 
 # True treatment effects (we'll compare estimator output to these):
 true_tes <- getTes(sim_coefs)
 cat("True overall ATT:", true_tes$att_true, "\n")
+
 print(true_tes$actual_cohort_tes)
 
 ## -----------------------------------------------------------------------------
@@ -53,7 +55,7 @@ cat("betwfe sq. error:", (res_betwfe$att_hat - true_tes$att_true)^2, "\n")
 
 ## -----------------------------------------------------------------------------
 sim_coefs_d0 <- genCoefs(
-  R         = 3,
+  G         = 3,
   T         = 6,
   d         = 0,
   density   = 0.5,
@@ -65,7 +67,8 @@ sim_data_d0 <- simulateData(
   sim_coefs_d0,
   N            = 120,
   sig_eps_sq   = 1,
-  sig_eps_c_sq = 1
+  sig_eps_c_sq = 1,
+  seed         = 20260510
 )
 
 true_tes_d0 <- getTes(sim_coefs_d0)
@@ -97,4 +100,7 @@ eventStudy(res_betwfe)
 
 ## ----eval = requireNamespace("ggplot2", quietly = TRUE)-----------------------
 plot(res_betwfe)
+
+## -----------------------------------------------------------------------------
+cohortStudy(res_etwfe)
 

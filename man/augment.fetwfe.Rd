@@ -10,38 +10,38 @@
 \item{x}{An object of class \code{"fetwfe"}.}
 
 \item{data}{A panel \code{data.frame} with one row per unit-period (any
-sort order — augment auto-sorts), containing the response column
+sort order --- augment auto-sorts), containing the response column
 under the same name used at fit time (see \code{x$response_col_name}).
 First-period-treated units, if present, are auto-trimmed.}
 
 \item{...}{Unused.}
 }
 \value{
-A copy of \code{data} with two extra numeric columns: \code{.fitted}
-and \code{.resid}.
+The aligned panel \code{data.frame} (sorted, first-period-treated units
+dropped) with two extra numeric columns: \code{.fitted} and \code{.resid}.
 }
 \description{
-Computes \code{.fitted = X \%*\% beta_hat + x$y_mean} and
-\code{.resid = data[[x$response_col_name]] - .fitted}, then column-binds those
-two columns onto \code{data}. The response mean and column name are stored on
-the fitted object during fitting (the estimator internally centers \code{y}
-before solving), so fitted values come back on the original-response
-scale without the caller having to remember either.
+Computes \code{.fitted = as.vector(X_ints \%*\% beta_hat) - sum(colMeans(X_ints) * beta_hat) + x$y_mean}
+and \code{.resid = data[[x$response_col_name]] - .fitted}, then column-binds those
+two columns onto the aligned panel. Because each estimator internally centers
+\code{y} and fits against column-centered predictors while storing the uncentered
+design matrix \code{X_ints}, subtracting \code{sum(colMeans(X_ints) * beta_hat)} restores
+the fitted intercept on the original-response scale.
 }
 \details{
 \code{data} is auto-handled to match the fitted design: rows are auto-sorted
 by \verb{(unit, time)}, and any first-period-treated units (whose treatment
 effect cannot be identified by the estimator) are auto-trimmed via
 \code{idCohorts()}. So you can pass the same raw \code{pdata} you handed to
-\code{fetwfe()} — the method takes care of alignment. The only hard
+\code{fetwfe()} --- the method takes care of alignment. The only hard
 requirement is that \code{data} contains the response column under its
 original name.
 }
 \examples{
 \dontrun{
-  sim <- simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5,
+  sim <- simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5,
                                eff_size = 2),
-                      N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+                      N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
   res <- fetwfeWithSimulatedData(sim)
   broom::augment(res, data = sim$pdata)
 }

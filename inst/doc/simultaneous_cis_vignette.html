@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta charset="utf-8" />
+<meta name="generator" content="pandoc" />
+<meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
+
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+<meta name="author" content="Gregory Faletto" />
+
+<meta name="date" content="2026-12-10" />
+
+<title>Simultaneous confidence bands and the zero-effect test</title>
+
+<script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
+// be compatible with the behavior of Pandoc < 2.8).
+document.addEventListener('DOMContentLoaded', function(e) {
+  var hs = document.querySelectorAll("div.section[class*='level'] > :first-child");
+  var i, h, a;
+  for (i = 0; i < hs.length; i++) {
+    h = hs[i];
+    if (!/^h[1-6]$/i.test(h.tagName)) continue;  // it should be a header h1-h6
+    a = h.attributes;
+    while (a.length > 0) h.removeAttribute(a[0].name);
+  }
+});
+</script>
+
+<style type="text/css">
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+span.underline{text-decoration: underline;}
+div.column{display: inline-block; vertical-align: top; width: 50%;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+</style>
+
+
+
+<style type="text/css">
+code {
+white-space: pre;
+}
+.sourceCode {
+overflow: visible;
+}
+</style>
+<style type="text/css" data-origin="pandoc">
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+{ counter-reset: source-line 0; }
+pre.numberSource code > span
+{ position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+{ content: counter(source-line);
+position: relative; left: -1em; text-align: right; vertical-align: baseline;
+border: none; display: inline-block;
+-webkit-touch-callout: none; -webkit-user-select: none;
+-khtml-user-select: none; -moz-user-select: none;
+-ms-user-select: none; user-select: none;
+padding: 0 4px; width: 4em;
+color: #aaaaaa;
+}
+pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa; padding-left: 4px; }
+div.sourceCode
+{ }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+code span.al { color: #ff0000; font-weight: bold; } 
+code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.at { color: #7d9029; } 
+code span.bn { color: #40a070; } 
+code span.bu { color: #008000; } 
+code span.cf { color: #007020; font-weight: bold; } 
+code span.ch { color: #4070a0; } 
+code span.cn { color: #880000; } 
+code span.co { color: #60a0b0; font-style: italic; } 
+code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.do { color: #ba2121; font-style: italic; } 
+code span.dt { color: #902000; } 
+code span.dv { color: #40a070; } 
+code span.er { color: #ff0000; font-weight: bold; } 
+code span.ex { } 
+code span.fl { color: #40a070; } 
+code span.fu { color: #06287e; } 
+code span.im { color: #008000; font-weight: bold; } 
+code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.kw { color: #007020; font-weight: bold; } 
+code span.op { color: #666666; } 
+code span.ot { color: #007020; } 
+code span.pp { color: #bc7a00; } 
+code span.sc { color: #4070a0; } 
+code span.ss { color: #bb6688; } 
+code span.st { color: #4070a0; } 
+code span.va { color: #19177c; } 
+code span.vs { color: #4070a0; } 
+code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } 
+</style>
+<script>
+// apply pandoc div.sourceCode style to pre.sourceCode instead
+(function() {
+  var sheets = document.styleSheets;
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].ownerNode.dataset["origin"] !== "pandoc") continue;
+    try { var rules = sheets[i].cssRules; } catch (e) { continue; }
+    var j = 0;
+    while (j < rules.length) {
+      var rule = rules[j];
+      // check if there is a div.sourceCode rule
+      if (rule.type !== rule.STYLE_RULE || rule.selectorText !== "div.sourceCode") {
+        j++;
+        continue;
+      }
+      var style = rule.style.cssText;
+      // check if color or background-color is set
+      if (rule.style.color === '' && rule.style.backgroundColor === '') {
+        j++;
+        continue;
+      }
+      // replace div.sourceCode by a pre.sourceCode rule
+      sheets[i].deleteRule(j);
+      sheets[i].insertRule('pre.sourceCode{' + style + '}', j);
+    }
+  }
+})();
+</script>
+
+
+
+
+<style type="text/css">body {
+background-color: #fff;
+margin: 1em auto;
+max-width: 700px;
+overflow: visible;
+padding-left: 2em;
+padding-right: 2em;
+font-family: "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+font-size: 14px;
+line-height: 1.35;
+}
+#TOC {
+clear: both;
+margin: 0 0 10px 10px;
+padding: 4px;
+width: 400px;
+border: 1px solid #CCCCCC;
+border-radius: 5px;
+background-color: #f6f6f6;
+font-size: 13px;
+line-height: 1.3;
+}
+#TOC .toctitle {
+font-weight: bold;
+font-size: 15px;
+margin-left: 5px;
+}
+#TOC ul {
+padding-left: 40px;
+margin-left: -1.5em;
+margin-top: 5px;
+margin-bottom: 5px;
+}
+#TOC ul ul {
+margin-left: -2em;
+}
+#TOC li {
+line-height: 16px;
+}
+table {
+margin: 1em auto;
+border-width: 1px;
+border-color: #DDDDDD;
+border-style: outset;
+border-collapse: collapse;
+}
+table th {
+border-width: 2px;
+padding: 5px;
+border-style: inset;
+}
+table td {
+border-width: 1px;
+border-style: inset;
+line-height: 18px;
+padding: 5px 5px;
+}
+table, table th, table td {
+border-left-style: none;
+border-right-style: none;
+}
+table thead, table tr.even {
+background-color: #f7f7f7;
+}
+p {
+margin: 0.5em 0;
+}
+blockquote {
+background-color: #f6f6f6;
+padding: 0.25em 0.75em;
+}
+hr {
+border-style: solid;
+border: none;
+border-top: 1px solid #777;
+margin: 28px 0;
+}
+dl {
+margin-left: 0;
+}
+dl dd {
+margin-bottom: 13px;
+margin-left: 13px;
+}
+dl dt {
+font-weight: bold;
+}
+ul {
+margin-top: 0;
+}
+ul li {
+list-style: circle outside;
+}
+ul ul {
+margin-bottom: 0;
+}
+pre, code {
+background-color: #f7f7f7;
+border-radius: 3px;
+color: #333;
+white-space: pre-wrap; 
+}
+pre {
+border-radius: 3px;
+margin: 5px 0px 10px 0px;
+padding: 10px;
+}
+pre:not([class]) {
+background-color: #f7f7f7;
+}
+code {
+font-family: Consolas, Monaco, 'Courier New', monospace;
+font-size: 85%;
+}
+p > code, li > code {
+padding: 2px 0px;
+}
+div.figure {
+text-align: center;
+}
+img {
+background-color: #FFFFFF;
+padding: 2px;
+border: 1px solid #DDDDDD;
+border-radius: 3px;
+border: 1px solid #CCCCCC;
+margin: 0 5px;
+}
+h1 {
+margin-top: 0;
+font-size: 35px;
+line-height: 40px;
+}
+h2 {
+border-bottom: 4px solid #f7f7f7;
+padding-top: 10px;
+padding-bottom: 2px;
+font-size: 145%;
+}
+h3 {
+border-bottom: 2px solid #f7f7f7;
+padding-top: 10px;
+font-size: 120%;
+}
+h4 {
+border-bottom: 1px solid #f7f7f7;
+margin-left: 8px;
+font-size: 105%;
+}
+h5, h6 {
+border-bottom: 1px solid #ccc;
+font-size: 105%;
+}
+a {
+color: #0033dd;
+text-decoration: none;
+}
+a:hover {
+color: #6666ff; }
+a:visited {
+color: #800080; }
+a:visited:hover {
+color: #BB00BB; }
+a[href^="http:"] {
+text-decoration: underline; }
+a[href^="https:"] {
+text-decoration: underline; }
+
+code > span.kw { color: #555; font-weight: bold; } 
+code > span.dt { color: #902000; } 
+code > span.dv { color: #40a070; } 
+code > span.bn { color: #d14; } 
+code > span.fl { color: #d14; } 
+code > span.ch { color: #d14; } 
+code > span.st { color: #d14; } 
+code > span.co { color: #888888; font-style: italic; } 
+code > span.ot { color: #007020; } 
+code > span.al { color: #ff0000; font-weight: bold; } 
+code > span.fu { color: #900; font-weight: bold; } 
+code > span.er { color: #a61717; background-color: #e3d2d2; } 
+</style>
+
+
+
+
+</head>
+
+<body>
+
+
+
+
+<h1 class="title toc-ignore">Simultaneous confidence bands and the
+zero-effect test</h1>
+<h4 class="author">Gregory Faletto</h4>
+<h4 class="date">2026-12-10</h4>
+
+
+<div id="TOC">
+<ul>
+<li><a href="#simultaneous-confidence-intervals-with-simultaneouscis" id="toc-simultaneous-confidence-intervals-with-simultaneouscis">Simultaneous
+confidence intervals with <code>simultaneousCIs()</code></a>
+<ul>
+<li><a href="#the-multiplier-bootstrap-method-bootstrap" id="toc-the-multiplier-bootstrap-method-bootstrap">The multiplier
+bootstrap (<code>method = &quot;bootstrap&quot;</code>)</a></li>
+<li><a href="#high-dimensional-panels-p-geq-nt" id="toc-high-dimensional-panels-p-geq-nt">High-dimensional panels
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>)</a></li>
+<li><a href="#simultaneous-bands-are-the-default-the-ci_type-argument" id="toc-simultaneous-bands-are-the-default-the-ci_type-argument">Simultaneous
+bands are the default: the <code>ci_type</code> argument</a></li>
+</ul></li>
+<li><a href="#selection-consistency-as-an-implicit-zero-effect-test" id="toc-selection-consistency-as-an-implicit-zero-effect-test">Selection
+consistency as an implicit zero-effect test</a>
+<ul>
+<li><a href="#why-this-is-stronger-than-a-confidence-interval-on-an-unregularized-estimator" id="toc-why-this-is-stronger-than-a-confidence-interval-on-an-unregularized-estimator">Why
+this is stronger than a confidence interval on an unregularized
+estimator</a></li>
+<li><a href="#the-q-1-caveat" id="toc-the-q-1-caveat">The
+<code>q &lt; 1</code> caveat</a></li>
+<li><a href="#a-worked-example-with-known-truth" id="toc-a-worked-example-with-known-truth">A worked example with known
+truth</a></li>
+<li><a href="#scope-the-post-treatment-zero-effect-test" id="toc-scope-the-post-treatment-zero-effect-test">Scope: the
+post-treatment zero-effect test</a></li>
+</ul></li>
+<li><a href="#references" id="toc-references">References</a></li>
+</ul>
+</div>
+
+<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">library</span>(fetwfe)</span></code></pre></div>
+<p>This vignette covers the <strong>family-wise inference</strong> tools
+in <code>fetwfe</code>: joint confidence bands via
+<code>simultaneousCIs()</code> (for <code>fetwfe()</code>,
+<code>betwfe()</code>, <code>etwfe()</code>, and
+<code>twfeCovs()</code>) and the implicit zero-effect test built into
+the <code>selected</code> flag for <code>fetwfe()</code> and
+<code>betwfe()</code>.</p>
+<p>For how standard errors are computed, see the companion vignette
+<code>vignette(&quot;inference_vignette&quot;, package = &quot;fetwfe&quot;)</code>. We’ll
+reuse that vignette’s small simulated panel here:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2026</span>)</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>sim_coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(<span class="at">G =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">6</span>, <span class="at">d =</span> <span class="dv">2</span>, <span class="at">density =</span> <span class="fl">0.5</span>, <span class="at">eff_size =</span> <span class="dv">2</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>sim_data <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>  sim_coefs,</span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>  <span class="at">N =</span> <span class="dv">120</span>,</span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> <span class="dv">1</span>,</span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> <span class="fl">0.5</span>,</span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>  <span class="at">seed =</span> <span class="cn">NA</span></span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>)</span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>res_default <span class="ot">&lt;-</span> <span class="fu">fetwfe</span>(</span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>  <span class="at">pdata =</span> sim_data<span class="sc">$</span>pdata,</span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>  <span class="at">time_var =</span> sim_data<span class="sc">$</span>time_var,</span>
+<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>  <span class="at">unit_var =</span> sim_data<span class="sc">$</span>unit_var,</span>
+<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>  <span class="at">treatment =</span> sim_data<span class="sc">$</span>treatment,</span>
+<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>  <span class="at">covs =</span> sim_data<span class="sc">$</span>covs,</span>
+<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>  <span class="at">response =</span> sim_data<span class="sc">$</span>response,</span>
+<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> sim_data<span class="sc">$</span>sig_eps_sq,</span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> sim_data<span class="sc">$</span>sig_eps_c_sq</span>
+<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>)</span></code></pre></div>
+<div id="simultaneous-confidence-intervals-with-simultaneouscis" class="section level1">
+<h1>Simultaneous confidence intervals with
+<code>simultaneousCIs()</code></h1>
+<p>Pointwise standard errors and Wald intervals give
+<code>1 - alpha</code> coverage one effect at a time. For any single
+cohort ATT or event-time coefficient, the CI covers the true effect with
+probability close to <code>1 - alpha</code>. But if you make a joint
+claim across multiple effects (like “no event-time coefficient is
+significantly positive at the 5% level”), pointwise coverage isn’t
+enough. When you look at a family of <code>K</code> effects at once, the
+chance that every coefficient falls inside its pointwise CI can drop
+well below <code>1 - alpha</code>.</p>
+<p><code>simultaneousCIs()</code> builds intervals with family-wise
+coverage at the requested <code>1 - alpha</code>. It uses the exact
+joint multivariate-normal critical value
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi></mrow></msub><annotation encoding="application/x-tex">c_{1-\alpha}</annotation></semantics></math>,
+defined as the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mo>−</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(1 - \alpha)</annotation></semantics></math>
+quantile of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>max</mi><mo>⁡</mo><mi>k</mi></msub><mo stretchy="false" form="prefix">|</mo><msub><mi>Z</mi><mi>k</mi></msub><mo stretchy="false" form="prefix">|</mo></mrow><annotation encoding="application/x-tex">\max_k |Z_k|</annotation></semantics></math>
+where
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Z</mi><mo>∼</mo><mi>N</mi><mo stretchy="false" form="prefix">(</mo><mn>0</mn><mo>,</mo><mi>ρ</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">Z \sim N(0, \rho)</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>ρ</mi><annotation encoding="application/x-tex">\rho</annotation></semantics></math>
+is the correlation matrix of the family’s joint covariance. In fixed
+dimensions, this joint Gaussianity holds asymptotically (for
+fixed-weight and two-sample cohort-weight linear combinations, scalar
+results are Theorems 6.4(a)–(b) and D.2(b) of Faletto 2025; joint
+normality follows by the Cramér–Wold device), with no high-dimensional
+correction needed.</p>
+<p>Here’s an event-study band on <code>res_default</code>:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>sci <span class="ot">&lt;-</span> <span class="fu">simultaneousCIs</span>(res_default, <span class="at">family =</span> <span class="st">&quot;event_study&quot;</span>, <span class="at">alpha =</span> <span class="fl">0.05</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a><span class="fu">print</span>(sci)</span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a><span class="co">#&gt; Parametric simultaneous (1 - alpha) confidence intervals</span></span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a><span class="co">#&gt; Family: event_study, K = 5, alpha = 0.05</span></span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a><span class="co">#&gt; Simultaneous critical value: 2.3692 (pointwise 1.9600, Bonferroni 2.5758)</span></span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a><span class="co">#&gt;  effect   estimate simultaneous_ci_low simultaneous_ci_high pointwise_ci_low</span></span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a><span class="co">#&gt;      e0  0.0000000           0.0000000            0.0000000        0.0000000</span></span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a><span class="co">#&gt;      e1 -0.6708459          -0.9508810           -0.3908108       -0.9025086</span></span>
+<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a><span class="co">#&gt;      e2 -0.6708459          -0.9508810           -0.3908108       -0.9025086</span></span>
+<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a><span class="co">#&gt;      e3 -3.0008214          -3.4613567           -2.5402861       -3.3818053</span></span>
+<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a><span class="co">#&gt;      e4  0.1683984          -0.4086661            0.7454629       -0.3089857</span></span>
+<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a><span class="co">#&gt;  pointwise_ci_high</span></span>
+<span id="cb3-14"><a href="#cb3-14" tabindex="-1"></a><span class="co">#&gt;          0.0000000</span></span>
+<span id="cb3-15"><a href="#cb3-15" tabindex="-1"></a><span class="co">#&gt;         -0.4391832</span></span>
+<span id="cb3-16"><a href="#cb3-16" tabindex="-1"></a><span class="co">#&gt;         -0.4391832</span></span>
+<span id="cb3-17"><a href="#cb3-17" tabindex="-1"></a><span class="co">#&gt;         -2.6198375</span></span>
+<span id="cb3-18"><a href="#cb3-18" tabindex="-1"></a><span class="co">#&gt;          0.6457825</span></span></code></pre></div>
+<p>The returned <code>simultaneous_cis</code> S3 object has four main
+slots:</p>
+<ul>
+<li><code>$ci</code>: the data frame of estimates, simultaneous bounds,
+and pointwise bounds.</li>
+<li><code>$critical_value</code>: the simultaneous critical value
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi></mrow></msub><annotation encoding="application/x-tex">c_{1-\alpha}</annotation></semantics></math>.</li>
+<li><code>$pointwise_critical_value</code>: the pointwise
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>z</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi><mi>/</mi><mn>2</mn></mrow></msub><annotation encoding="application/x-tex">z_{1-\alpha/2}</annotation></semantics></math>,
+for comparison.</li>
+<li><code>$bonferroni_critical_value</code>: the Bonferroni upper bound
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>z</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mn>2</mn><mi>K</mi><mo stretchy="false" form="postfix">)</mo></mrow></msub><annotation encoding="application/x-tex">z_{1-\alpha/(2K)}</annotation></semantics></math>.</li>
+</ul>
+<p>In DiD applications, event-study estimates are usually positively
+correlated because they share the regression coefficient variance piece.
+So the analytic simultaneous critical value lies between the pointwise
+and Bonferroni values, giving narrower intervals than Bonferroni while
+maintaining family-wise coverage.</p>
+<p>You can pick from four effect families:</p>
+<ul>
+<li><code>&quot;event_study&quot;</code>: one effect per post-treatment event
+time.</li>
+<li><code>&quot;cohort&quot;</code>: one effect per treated cohort.</li>
+<li><code>&quot;all_post_treatment&quot;</code>: one effect per
+<code>(g, t)</code> cell.</li>
+<li><code>&quot;custom&quot;</code>: a user-supplied <code>K x num_treats</code>
+contrast matrix following the <code>multcomp::glht()</code> convention
+(see <code>?simultaneousCIs</code>).</li>
+</ul>
+<p>One caveat for <code>twfeCovs()</code>: because it estimates a single
+pooled effect per cohort, it supports only <code>&quot;cohort&quot;</code> and
+<code>&quot;custom&quot;</code>. Asking for <code>&quot;event_study&quot;</code> or
+<code>&quot;all_post_treatment&quot;</code> on a <code>twfeCovs()</code> fit
+throws an error.</p>
+<p>Under the hood, <code>simultaneousCIs()</code> computes the critical
+value with <code>mvtnorm::qmvnorm()</code> using
+<code>mvtnorm::GenzBretz()</code>, scaling its integration budget and
+error tolerance to the family size and <code>alpha</code>. If a checked
+integration stops short of tolerance, the function retries once below
+the budget cap and signals a classed
+<code>&quot;fetwfe_mvtnorm_tolerance&quot;</code> warning if it still misses. The
+returned value is then clipped to its exact theoretical bounds (see
+“Numerical integration” in <code>?simultaneousCIs</code>). For large
+families or very small <code>alpha</code>,
+<code>method = &quot;bootstrap&quot;</code> avoids multivariate-normal integration
+altogether.</p>
+<p>Calls to <code>simultaneousCIs()</code> are deterministic. Passing
+the same fit, family, <code>alpha</code>, and <code>contrasts</code>
+always produces the same critical value and adjusted p-values. The
+function achieves this by saving and restoring your
+<code>.Random.seed</code> while using a fixed internal seed for each
+integration. Your RNG state isn’t mutated.</p>
+<p>Because simultaneous bands are computed by default at fit time,
+<code>mvtnorm</code> is an <code>Imports</code> dependency and installs
+automatically with <code>fetwfe</code>. The
+<code>plot.simultaneous_cis</code> method also needs
+<code>ggplot2</code>, which is in <code>Suggests</code>. Install it with
+<code>install.packages(&quot;ggplot2&quot;)</code> if you haven’t already.</p>
+<p>The default analytic path targets the same simultaneous band as
+<code>did::aggte(cband = TRUE)</code> from the <code>did</code> package
+(Callaway and Sant’Anna, 2021), which uses the multiplier bootstrap of
+Chernozhukov, Chetverikov, and Kato (2013). Asymptotically, the two
+critical values match under fixed-dimensional Gaussianity. The
+difference is that <code>simultaneousCIs()</code>’s analytic path is
+deterministic, whereas a multiplier bootstrap is stochastic.</p>
+<div id="the-multiplier-bootstrap-method-bootstrap" class="section level2">
+<h2>The multiplier bootstrap (<code>method = &quot;bootstrap&quot;</code>)</h2>
+<p>Setting <code>method = &quot;bootstrap&quot;</code> computes a
+multiplier-bootstrap sup-t critical value following Chernozhukov,
+Chetverikov, and Kato (2013)—the same procedure <code>did</code> uses.
+It perturbs the per-unit influence functions
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mover><mi>f</mi><mo accent="true">̂</mo></mover><mi>i</mi><mrow><mo stretchy="false" form="prefix">(</mo><mi>k</mi><mo stretchy="false" form="postfix">)</mo></mrow></msubsup><annotation encoding="application/x-tex">\hat f_i^{(k)}</annotation></semantics></math>
+with random multipliers
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ξ</mi><mi>i</mi></msub><annotation encoding="application/x-tex">\xi_i</annotation></semantics></math>
+(<code>multiplier = &quot;rademacher&quot;</code>, <code>&quot;mammen&quot;</code>, or
+<code>&quot;webb&quot;</code>), forms
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>T</mi><mrow><mo stretchy="false" form="prefix">(</mo><mi>b</mi><mo stretchy="false" form="postfix">)</mo></mrow></msup><mo>=</mo><msub><mi>max</mi><mo>⁡</mo><mi>k</mi></msub><mo stretchy="false" form="prefix">|</mo><mfrac><mn>1</mn><mi>N</mi></mfrac><msub><mo>∑</mo><mi>i</mi></msub><msub><mi>ξ</mi><mi>i</mi></msub><msubsup><mover><mi>f</mi><mo accent="true">̂</mo></mover><mi>i</mi><mrow><mo stretchy="false" form="prefix">(</mo><mi>k</mi><mo stretchy="false" form="postfix">)</mo></mrow></msubsup><mo stretchy="false" form="prefix">|</mo><mi>/</mi><msub><mover><mrow><mi mathvariant="normal">s</mi><mi mathvariant="normal">d</mi></mrow><mo accent="true">̂</mo></mover><mi>k</mi></msub></mrow><annotation encoding="application/x-tex">T^{(b)} = \max_k |\frac{1}{N}\sum_i \xi_i \hat f_i^{(k)}| / \widehat{\mathrm{sd}}_k</annotation></semantics></math>
+across
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+replicates, and takes the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mo>−</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(1-\alpha)</annotation></semantics></math>
+quantile.</p>
+<p>As both
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+grow, the analytic and bootstrap critical values agree under
+fixed-dimensional Gaussianity. In finite samples, though, they can
+differ even when
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+is large. Three things explain the gap. Discrete multipliers over
+empirical per-unit influence functions have non-Gaussian finite-sample
+tails (for example, bounded Rademacher weights have lighter tails than a
+Gaussian, which can pull the quantile slightly below
+<code>qmvnorm</code> at modest sample sizes). On a
+non-<code>cluster</code> fit like <code>res_default</code>, the analytic
+path uses model-based correlation while the bootstrap uses
+cluster-robust correlation. And finite
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>B</mi><annotation encoding="application/x-tex">B</annotation></semantics></math>
+adds Monte Carlo noise.</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>sci_boot <span class="ot">&lt;-</span> <span class="fu">simultaneousCIs</span>(res_default, <span class="at">family =</span> <span class="st">&quot;all_post_treatment&quot;</span>,</span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>                            <span class="at">method =</span> <span class="st">&quot;bootstrap&quot;</span>, <span class="at">B =</span> <span class="dv">1000</span>, <span class="at">seed =</span> <span class="dv">1</span>)</span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="fu">c</span>(<span class="at">pointwise  =</span> sci_boot<span class="sc">$</span>pointwise_critical_value,</span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>  <span class="at">analytic   =</span> <span class="fu">simultaneousCIs</span>(res_default, <span class="at">family =</span> <span class="st">&quot;all_post_treatment&quot;</span>)<span class="sc">$</span>critical_value,</span>
+<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a>  <span class="at">bootstrap  =</span> sci_boot<span class="sc">$</span>critical_value,</span>
+<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a>  <span class="at">bonferroni =</span> sci_boot<span class="sc">$</span>bonferroni_critical_value)</span>
+<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="co">#&gt;  pointwise   analytic  bootstrap bonferroni </span></span>
+<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a><span class="co">#&gt;   1.959964   2.479436   2.374132   2.865260</span></span></code></pre></div>
+<p>There are two main reasons to use the bootstrap:</p>
+<ul>
+<li><strong>It scales to large families.</strong> <code>qmvnorm</code>
+slows down and loses accuracy once you have hundreds of effects, such as
+the full cohort
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>×</mi><annotation encoding="application/x-tex">\times</annotation></semantics></math>
+event-time grid. The bootstrap scales linearly in
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>⋅</mo><mi>K</mi></mrow><annotation encoding="application/x-tex">B \cdot K</annotation></semantics></math>.</li>
+<li><strong>It is heteroskedasticity- and cluster-robust by
+construction.</strong> Its per-unit influence matrix
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>F</mi><annotation encoding="application/x-tex">F</annotation></semantics></math>
+reproduces the cluster-robust joint covariance
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">c</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">p</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">d</mi></mrow><mo stretchy="false" form="prefix">(</mo><mi>F</mi><mo stretchy="false" form="postfix">)</mo><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mi>T</mi><msup><mo stretchy="false" form="postfix">)</mo><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">\mathrm{crossprod}(F)/(NT)^2</annotation></semantics></math>
+matches it up to the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>N</mi><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">N/(N-1)</annotation></semantics></math>
+small-sample factor). On a <code>se_type = &quot;cluster&quot;</code> fit, the
+bootstrap per-effect standard errors match the analytic ones exactly,
+and on a default fit the bootstrap still gives the cluster-robust
+band.</li>
+</ul>
+<p>Pass an integer <code>seed</code> if you want reproducible draws.
+With <code>seed = NULL</code>, the bootstrap draws from your ambient
+RNG.</p>
+<p><code>method = &quot;bootstrap&quot;</code> supports every family available for
+the fitted object (all four for <code>fetwfe()</code>,
+<code>betwfe()</code>, and <code>etwfe()</code>, and
+<code>&quot;cohort&quot;</code> and <code>&quot;custom&quot;</code> for
+<code>twfeCovs()</code>). For <code>family = &quot;event_study&quot;</code>, the
+bootstrap perturbs a second, independent multiplier stream over a
+per-unit propensity influence function alongside the regression stream.
+This two-channel bootstrap reproduces the analytic variance
+decomposition
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">Σ</mi><mo>=</mo><msub><mi mathvariant="normal">Σ</mi><mn>1</mn></msub><mo>+</mo><msub><mi mathvariant="normal">Σ</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\Sigma = \Sigma_1 + \Sigma_2</annotation></semantics></math>.</p>
+<p>Event-study estimates are the family with a nonzero propensity term
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi mathvariant="normal">Σ</mi><mn>2</mn></msub><annotation encoding="application/x-tex">\Sigma_2</annotation></semantics></math>,
+because each event-time effect pools across cohorts treated by that
+event time using estimated cohort weights. Without
+<code>indep_counts</code>, those weights are the sample proportions
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>π</mi><mo accent="true">̂</mo></mover><mi>g</mi></msub><mo>=</mo><msub><mi>N</mi><mi>g</mi></msub><mi>/</mi><mi>N</mi></mrow><annotation encoding="application/x-tex">\hat\pi_g = N_g / N</annotation></semantics></math>,
+whose per-unit influence function is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>ξ</mi><mi>i</mi></msub><mo>=</mo><msub><mi>e</mi><msub><mi>W</mi><mi>i</mi></msub></msub><mo>−</mo><mover><mi>π</mi><mo accent="true">̂</mo></mover></mrow><annotation encoding="application/x-tex">\xi_i = e_{W_i} - \hat\pi</annotation></semantics></math>.
+Because sample proportions depend only on treatment assignments and not
+on outcome noise, the two channels are asymptotically uncorrelated
+(shown in a revision of Faletto (2025) in preparation; see
+<code>vignette(&quot;inference_vignette&quot;)</code>). Their variances add with
+no cross-term, and that’s why the two multiplier streams are drawn
+independently.</p>
+<p>On a <code>se_type = &quot;cluster&quot;</code> fit, the event-study bootstrap
+per-effect standard errors match the analytic ones to machine precision.
+The analytic and bootstrap critical values still agree asymptotically
+and differ slightly in finite samples for the reasons above, plus an
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mi>/</mi><mi>N</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">O(1/N)</annotation></semantics></math>
+<code>cadjust</code> weighting difference between
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi mathvariant="normal">Σ</mi><mn>1</mn></msub><annotation encoding="application/x-tex">\Sigma_1</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi mathvariant="normal">Σ</mi><mn>2</mn></msub><annotation encoding="application/x-tex">\Sigma_2</annotation></semantics></math>.
+The chunk below runs on the non-<code>cluster</code> fit
+<code>res_default</code>:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>es_boot <span class="ot">&lt;-</span> <span class="fu">simultaneousCIs</span>(res_default, <span class="at">family =</span> <span class="st">&quot;event_study&quot;</span>,</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a>                           <span class="at">method =</span> <span class="st">&quot;bootstrap&quot;</span>, <span class="at">B =</span> <span class="dv">1000</span>, <span class="at">seed =</span> <span class="dv">1</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="fu">c</span>(<span class="at">pointwise  =</span> es_boot<span class="sc">$</span>pointwise_critical_value,</span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a>  <span class="at">analytic   =</span> <span class="fu">simultaneousCIs</span>(res_default, <span class="at">family =</span> <span class="st">&quot;event_study&quot;</span>)<span class="sc">$</span>critical_value,</span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a>  <span class="at">bootstrap  =</span> es_boot<span class="sc">$</span>critical_value,</span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a>  <span class="at">bonferroni =</span> es_boot<span class="sc">$</span>bonferroni_critical_value)</span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a><span class="co">#&gt;  pointwise   analytic  bootstrap bonferroni </span></span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a><span class="co">#&gt;   1.959964   2.369215   2.355766   2.575829</span></span></code></pre></div>
+</div>
+<div id="high-dimensional-panels-p-geq-nt" class="section level2">
+<h2>High-dimensional panels
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>)</h2>
+<p>When the full design has
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>,
+the analytic Gram matrix isn’t invertible and there’s no analytic sup-t
+band. For a <code>fetwfe()</code> fit, <code>method = &quot;bootstrap&quot;</code>
+switches automatically to the full-design <strong>desparsified</strong>
+construction from the high-dimensional FETWFE theory. Each effect’s
+debiasing direction comes from a nodewise relaxed inverse of the
+singular Gram matrix via <code>riesz_lasso</code>, combined with
+residuals from a separate cross-validated <code>q = 1</code> fused-lasso
+nuisance fit on the same design instead of the fit’s own bridge
+estimate.</p>
+<p>This desparsified band is uniformly valid (not a post-selection band;
+shown in a revision of Faletto (2025) in preparation; see
+<code>vignette(&quot;inference_vignette&quot;)</code>), and it’s the only route to
+simultaneous bands when
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>.
+It works for <code>family = &quot;event_study&quot;</code> too, adding the
+per-unit propensity channel for the two-channel
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi mathvariant="normal">Σ</mi><mn>1</mn></msub><mo>+</mo><msub><mi mathvariant="normal">Σ</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\Sigma_1 + \Sigma_2</annotation></semantics></math>
+bootstrap. In the high-dimensional regime, the band is <strong>centered
+on the debiased estimate</strong> instead of the post-selection bridge
+estimate, which would otherwise introduce selection bias. You can
+generate
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>&gt;</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p &gt; NT</annotation></semantics></math>
+panels to experiment with using <code>simulateData()</code> (see
+<code>?simulateData</code>).</p>
+<p>The high-dimensional construction is backed by simulation validation
+for <code>fetwfe()</code> fits: both the scalar overall-ATT interval
+(coverage 0.941) and the family-wise event-study band (coverage 0.920)
+achieve near-nominal coverage at the studied
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>&gt;</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p &gt; NT</annotation></semantics></math>
+design (shown in a revision of Faletto (2025) in preparation; see
+<code>vignette(&quot;inference_vignette&quot;)</code>). Both of those runs used
+<code>lambda_c = &quot;cv&quot;</code>, while the package default uses the fixed
+theory scale <code>lambda_c = 1.0</code>.</p>
+<p>You can tune the nodewise penalty
+<code>lambda_node = lambda_c * max(|a|) * sqrt(log(p) / N)</code>
+through <code>lambda_c</code>. If <code>lambda_c</code> is too small,
+the debiasing directions can become infeasible and trigger a warning.
+You can pass either a positive constant (default <code>1.0</code>) or
+<code>lambda_c = &quot;cv&quot;</code>, which picks one constant per fit by
+cross-validating the Riesz loss over the KKT-feasible region (defaulting
+to <code>1.0</code> if no grid value is feasible). In the
+high-dimensional regime, the returned object includes diagnostic fields
+for <code>regime</code>, <code>lambda_c</code>,
+<code>lambda_c_selection</code>, <code>lambda_cv</code> (when
+<code>lambda_c = &quot;cv&quot;</code>), per-effect <code>feasibility</code>,
+<code>converged</code>, and <code>lambda_node</code>, plus
+<code>propensity_feasibility</code>, <code>propensity_converged</code>,
+and <code>propensity_lambda_node</code> on
+<code>family = &quot;event_study&quot;</code>.</p>
+<p>Notice how narrow the valid high-dimensional path is. It applies
+<strong>only</strong> to <code>fetwfe()</code> with
+<code>method = &quot;bootstrap&quot;</code>. Every other
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>
+combination uses the
+fixed-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
+selected-support band instead and emits a classed
+<code>&quot;fetwfe_highdim_postselection_band&quot;</code> warning. That includes
+any non-<code>fetwfe()</code> estimator (such as <code>betwfe()</code>)
+under either method, where no valid high-dimensional band exists, as
+well as <code>fetwfe()</code> under the default
+<code>method = &quot;analytic&quot;</code>, where switching to
+<code>method = &quot;bootstrap&quot;</code> fixes the problem. In simulation, that
+post-selection band substantially under-covers when
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>
+(even when the selected support is low-dimensional), because bridge
+shrinkage biases the band center toward zero and post-selection SEs
+understate sampling variability. <code>eventStudy()</code> emits the
+same warning for the same reason. You can catch or muffle
+<code>&quot;fetwfe_highdim_postselection_band&quot;</code> with
+<code>withCallingHandlers()</code>. At fit time,
+<code>ci_type = &quot;simultaneous&quot;</code> doesn’t emit that warning.
+Instead, <code>print()</code> and <code>summary()</code> add a two-line
+caveat under the CATT preview, while <code>plot()</code> shows no
+caveat.</p>
+<p>Two
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>
+edge cases behave differently from that warning:</p>
+<ul>
+<li><strong>All-zero bridge support.</strong> If the bridge penalty
+zeros out every treatment effect, the analytic path and
+non-<code>fetwfe()</code> estimators return a degenerate all-zero band
+with a separate <code>&quot;bridge selection is NOT consistent&quot;</code>
+warning. A high-dimensional <code>fetwfe()</code> fit with
+<code>method = &quot;bootstrap&quot;</code> still computes the nonzero
+desparsified band, because the desparsified construction doesn’t depend
+on the bridge support.</li>
+<li><strong><code>gls = FALSE</code> (<code>fetwfe()</code>
+only).</strong> A <code>gls = FALSE</code>
+(<code>calc_ses = FALSE</code>) fit has no analytic standard errors.
+Calling <code>method = &quot;analytic&quot;</code> throws an error instead of
+warning. At
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>,
+<code>method = &quot;bootstrap&quot;</code> still works because the desparsified
+band is built from the empirical per-unit influence function. At
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>&lt;</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p &lt; NT</annotation></semantics></math>,
+though, <code>gls = FALSE</code> also errors under
+<code>method = &quot;bootstrap&quot;</code>.</li>
+</ul>
+</div>
+<div id="simultaneous-bands-are-the-default-the-ci_type-argument" class="section level2">
+<h2>Simultaneous bands are the default: the <code>ci_type</code>
+argument</h2>
+<p>By default, <code>fetwfe()</code>, <code>etwfe()</code>,
+<code>betwfe()</code>, and <code>twfeCovs()</code> return simultaneous
+confidence bounds, matching <code>did</code>’s <code>cband = TRUE</code>
+default. The fit-time argument
+<code>ci_type = c(&quot;simultaneous&quot;, &quot;pointwise&quot;)</code> controls which
+bounds are computed:</p>
+<ul>
+<li><code>ci_type = &quot;simultaneous&quot;</code> (the default) sets
+<code>catt_df$ci_low</code> and <code>catt_df$ci_high</code> to the
+simultaneous bounds over the cohort family, and sets
+<code>eventStudy()</code>’s <code>ci_low</code> and <code>ci_high</code>
+to the simultaneous bounds over the event-study family. These are the
+same bounds returned by
+<code>simultaneousCIs(fit, family = &quot;cohort&quot;)</code> and
+<code>simultaneousCIs(fit, family = &quot;event_study&quot;)</code>.
+<code>print()</code> and <code>summary()</code> label them
+<code>[simultaneous 95% CI]</code>, <code>broom::tidy()</code> passes
+them straight through on the fit, <code>eventStudy()</code>, and
+<code>cohortStudy()</code>, and <code>plot()</code> draws the
+simultaneous error bars under its standard title.</li>
+<li><code>ci_type = &quot;pointwise&quot;</code> returns standard pointwise Wald
+intervals (<code>estimate ± qnorm(1 - alpha/2) * se</code>)
+everywhere.</li>
+</ul>
+<p>Both the interval bounds and the per-cohort <code>p_value</code>
+column follow <code>ci_type</code>. Under <code>&quot;simultaneous&quot;</code>,
+<code>p_value</code> is the single-step multiplicity-adjusted p-value
+matching the band, which is the dual of the simultaneous CI up to
+numerical integration error (see <code>?simultaneousCIs</code>). Under
+<code>&quot;pointwise&quot;</code>, it’s the ordinary Wald p-value. The standard
+errors (<code>se</code>) and selection flags (<code>selected</code>, on
+<code>fetwfe()</code> and <code>betwfe()</code> fits) don’t depend on
+<code>ci_type</code>. Neither do the overall ATT interval and p-value,
+because the overall ATT is a single scalar (<code>K = 1</code>) with no
+multiplicity adjustment. For the bounds, the only change is swapping
+<code>qnorm(1 - alpha/2)</code> for the joint critical value
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi></mrow></msub><annotation encoding="application/x-tex">c_{1-\alpha}</annotation></semantics></math>.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>fit_sim <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(sim_data) <span class="co"># ci_type = &quot;simultaneous&quot; (default)</span></span>
+<span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a>fit_pw <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(sim_data, <span class="at">ci_type =</span> <span class="st">&quot;pointwise&quot;</span>)</span>
+<span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a><span class="co"># Same point estimates and SEs; only the bounds differ (simultaneous wider).</span></span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="fu">cbind</span>(</span>
+<span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a>  <span class="at">estimate =</span> fit_sim<span class="sc">$</span>catt_df<span class="sc">$</span>estimate,</span>
+<span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a>  <span class="at">se =</span> fit_sim<span class="sc">$</span>catt_df<span class="sc">$</span>se,</span>
+<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a>  <span class="at">simul_width =</span> fit_sim<span class="sc">$</span>catt_df<span class="sc">$</span>ci_high <span class="sc">-</span> fit_sim<span class="sc">$</span>catt_df<span class="sc">$</span>ci_low,</span>
+<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a>  <span class="at">pointwise_width =</span> fit_pw<span class="sc">$</span>catt_df<span class="sc">$</span>ci_high <span class="sc">-</span> fit_pw<span class="sc">$</span>catt_df<span class="sc">$</span>ci_low</span>
+<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a>)</span>
+<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="co">#&gt;        estimate         se simul_width pointwise_width</span></span>
+<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a><span class="co">#&gt; [1,] -0.4115949 0.07754859   0.3463267       0.3039849</span></span>
+<span id="cb6-13"><a href="#cb6-13" tabindex="-1"></a><span class="co">#&gt; [2,] -1.6779650 0.12781952   0.5708332       0.5010433</span></span>
+<span id="cb6-14"><a href="#cb6-14" tabindex="-1"></a><span class="co">#&gt; [3,]  0.0000000 0.00000000   0.0000000       0.0000000</span></span></code></pre></div>
+<p>Because the tidiers pass the fitted object’s bounds through
+untouched, <code>broom::tidy(fit)</code>’s cohort rows,
+<code>summary(fit)</code>, <code>cohortStudy(fit)</code>, and
+<code>plot(fit, type = &quot;catt&quot;)</code> all report the same simultaneous
+bounds at the fit’s <code>alpha</code> (while the overall ATT row of
+<code>broom::tidy(fit)</code> is still the scalar pointwise interval).
+Watch for one subtlety if you override <code>alpha</code> inside
+<code>plot()</code>. On the default <code>type = &quot;event_study&quot;</code>
+view, <code>plot()</code> forwards <code>alpha</code> to
+<code>eventStudy()</code> and still draws simultaneous bars at the new
+<code>alpha</code>, whereas on <code>type = &quot;catt&quot;</code>, overriding
+<code>alpha</code> recomputes pointwise bounds instead. When standard
+errors are unavailable, the bounds are <code>NA</code> under both
+<code>ci_type</code> settings and the fit still succeeds without
+error.</p>
+</div>
+</div>
+<div id="selection-consistency-as-an-implicit-zero-effect-test" class="section level1">
+<h1>Selection consistency as an implicit zero-effect test</h1>
+<p>In applied work, you often want to know whether a cohort’s treatment
+effect is distinguishable from zero—and whether you can actually
+conclude that it is zero. For <code>fetwfe()</code> and
+<code>betwfe()</code>, the estimator gives you an answer directly
+(<code>etwfe()</code> and <code>twfeCovs()</code> don’t return a
+<code>selected</code> column). Because the bridge penalty has
+<strong>restriction selection consistency</strong> (Theorem 6.2 of
+Faletto 2025), the <code>selected</code> flag on <code>catt_df</code>
+serves as an <strong>implicit hypothesis test</strong> of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mn>0</mn></msub><mo>:</mo><msub><mi>τ</mi><mtext mathvariant="normal">ATT</mtext></msub><mo stretchy="false" form="prefix">(</mo><mi>g</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">H_0: \tau_{\text{ATT}}(g) = 0</annotation></semantics></math>
+with no extra computation:</p>
+<ul>
+<li><code>selected = TRUE</code> (estimate
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo>≠</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\neq 0</annotation></semantics></math>)
+is the asymptotic analog of <strong>rejecting
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mn>0</mn></msub><annotation encoding="application/x-tex">H_0</annotation></semantics></math></strong>:
+the effect is nonzero.</li>
+<li><code>selected = FALSE</code> (estimate equal to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0</mn><annotation encoding="application/x-tex">0</annotation></semantics></math>)
+is the asymptotic analog of <strong>failing to reject
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>H</mi><mn>0</mn></msub><annotation encoding="application/x-tex">H_0</annotation></semantics></math></strong>—and
+under Theorem 6.2, it supports the stronger conclusion that the true
+effect is zero with probability tending to one.</li>
+</ul>
+<p>When the penalty zeros out a cohort on a fit with standard errors,
+<code>catt_df</code> reports <code>estimate == 0</code>,
+<code>se == 0</code>, and <code>p_value == NA</code> by construction.
+There’s no Wald p-value to check, because the <code>selected</code> flag
+gives the zero-effect conclusion directly. (You can also read a shorter
+introduction under “Testing the zero-effect null” in
+<code>vignette(&quot;fetwfe&quot;, package = &quot;fetwfe&quot;)</code>.)</p>
+<div id="why-this-is-stronger-than-a-confidence-interval-on-an-unregularized-estimator" class="section level2">
+<h2>Why this is stronger than a confidence interval on an unregularized
+estimator</h2>
+<p>For an unregularized estimator like OLS or plain
+<code>etwfe()</code>, the estimate
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>β</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat\beta</annotation></semantics></math>
+is a continuous random variable. Observing
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>β</mi><mo accent="true">̂</mo></mover><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\hat\beta = 0</annotation></semantics></math>
+exactly is a measure-zero event—it almost never happens, and it wouldn’t
+tell you anything about the truth if it did. All an unregularized
+estimator can say is that the confidence interval contains
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0</mn><annotation encoding="application/x-tex">0</annotation></semantics></math>.
+You fail to reject the null, and you can’t accept it.</p>
+<p>Selection consistency changes that. Under Theorem 6.2,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>β</mi><mo accent="true">̂</mo></mover><mi>j</mi></msub><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\hat\beta_j = 0</annotation></semantics></math>
+exactly with probability tending to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>1</mn><annotation encoding="application/x-tex">1</annotation></semantics></math>
+when the true effect is zero, and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>β</mi><mo accent="true">̂</mo></mover><mi>j</mi></msub><mo>≠</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\hat\beta_j \neq 0</annotation></semantics></math>
+with probability tending to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>1</mn><annotation encoding="application/x-tex">1</annotation></semantics></math>
+when the true effect is nonzero. So seeing
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>β</mi><mo accent="true">̂</mo></mover><mi>j</mi></msub><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\hat\beta_j = 0</annotation></semantics></math>
+is informative. If
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>τ</mi><mtext mathvariant="normal">ATT</mtext></msub><mo stretchy="false" form="prefix">(</mo><mi>g</mi><mo>,</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\tau_{\text{ATT}}(g,t) = 0</annotation></semantics></math>,
+then
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>lim</mi><mo>⁡</mo><mrow><mi>N</mi><mo>→</mo><mi>∞</mi></mrow></msub><mi>P</mi><mo stretchy="false" form="prefix">(</mo><msub><mover><mi>τ</mi><mo accent="true">̂</mo></mover><mtext mathvariant="normal">ATT</mtext></msub><mo stretchy="false" form="prefix">(</mo><mi>g</mi><mo>,</mo><mi>t</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0</mn><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">\lim_{N\to\infty} P(\hat\tau_{\text{ATT}}(g,t) = 0) = 1</annotation></semantics></math>,
+which Faletto (2025) calls “stronger than convergence in probability to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0</mn><annotation encoding="application/x-tex">0</annotation></semantics></math>.”</p>
+<p>It helps to be clear about which part of the theory does which job. A
+conventional Wald statistic <strong>can’t</strong> test the zero null
+here. When the true effect is zero, the statistic isn’t asymptotically
+normal (it converges in probability to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0</mn><annotation encoding="application/x-tex">0</annotation></semantics></math>
+even after scaling by
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mi>N</mi></msqrt><annotation encoding="application/x-tex">\sqrt{N}</annotation></semantics></math>).
+There’s no valid Wald test of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>H</mi><mn>0</mn></msub><mo>:</mo><mi>τ</mi><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">H_0: \tau = 0</annotation></semantics></math>,
+and you use selection consistency and the <code>selected</code> flag
+instead. The other half of the theory handles the effects the estimator
+retains. When an effect is truly nonzero, FETWFE is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mi>N</mi></msqrt><annotation encoding="application/x-tex">\sqrt{N}</annotation></semantics></math>-consistent
+and asymptotically Gaussian on the selected support (the oracle property
+of Theorem 6.3), giving the Wald confidence intervals and p-values of
+Theorem 6.4 documented in
+<code>vignette(&quot;inference_vignette&quot;, package = &quot;fetwfe&quot;)</code>. So on a
+fit with standard errors, <code>selected = TRUE</code> cohorts get the
+usual valid CIs and finite p-values, while <code>selected = FALSE</code>
+cohorts carry the stronger selection-based zero-effect conclusion.</p>
+</div>
+<div id="the-q-1-caveat" class="section level2">
+<h2>The <code>q &lt; 1</code> caveat</h2>
+<p>This implicit test depends on selection consistency, which Faletto
+(2025) proves <strong>only for the bridge exponent
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>∈</mo><mo stretchy="false" form="prefix">(</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">q \in (0, 1)</annotation></semantics></math></strong>.
+The package default
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><mn>0.5</mn></mrow><annotation encoding="application/x-tex">q = 0.5</annotation></semantics></math>
+satisfies that condition. For
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">q = 1</annotation></semantics></math>
+(the lasso), selection consistency of FETWFE isn’t proven, and the
+implicit test framing doesn’t apply. Read <code>selected</code> as a
+zero-effect test only when
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>&lt;</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">q &lt; 1</annotation></semantics></math>.</p>
+</div>
+<div id="a-worked-example-with-known-truth" class="section level2">
+<h2>A worked example with known truth</h2>
+<p>The easiest way to see the implicit test in action is on simulated
+data where we know the truth. We’ll draw coefficients so that the middle
+treated cohort has a true average treatment effect of zero while its two
+neighbors are nonzero, then check whether <code>fetwfe()</code> zeros
+out that exact cohort. <code>getTes()</code> returns the true per-cohort
+effects for comparison.</p>
+<div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="co"># Known truth: cohort 3 (the middle treated cohort) has a true effect of</span></span>
+<span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a><span class="co"># exactly zero; cohorts 2 and 4 are nonzero.</span></span>
+<span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a>coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(<span class="at">G =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">6</span>, <span class="at">d =</span> <span class="dv">2</span>, <span class="at">density =</span> <span class="fl">0.2</span>, <span class="at">eff_size =</span> <span class="dv">2</span>, <span class="at">seed =</span> <span class="dv">3</span>)</span>
+<span id="cb7-4"><a href="#cb7-4" tabindex="-1"></a><span class="fu">getTes</span>(coefs)<span class="sc">$</span>actual_cohort_tes</span>
+<span id="cb7-5"><a href="#cb7-5" tabindex="-1"></a><span class="co">#&gt; [1] -1.600000  0.000000  1.333333</span></span>
+<span id="cb7-6"><a href="#cb7-6" tabindex="-1"></a></span>
+<span id="cb7-7"><a href="#cb7-7" tabindex="-1"></a>dat <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(coefs, <span class="at">N =</span> <span class="dv">120</span>, <span class="at">sig_eps_sq =</span> <span class="dv">1</span>, <span class="at">sig_eps_c_sq =</span> <span class="fl">0.5</span>, <span class="at">seed =</span> <span class="dv">3</span>)</span>
+<span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a>res <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(dat, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a></span>
+<span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a><span class="co"># The implicit test: the `selected` and `p_value` columns of catt_df.</span></span>
+<span id="cb7-11"><a href="#cb7-11" tabindex="-1"></a>res<span class="sc">$</span>catt_df[, <span class="fu">c</span>(<span class="st">&quot;cohort&quot;</span>, <span class="st">&quot;estimate&quot;</span>, <span class="st">&quot;se&quot;</span>, <span class="st">&quot;p_value&quot;</span>, <span class="st">&quot;selected&quot;</span>)]</span>
+<span id="cb7-12"><a href="#cb7-12" tabindex="-1"></a><span class="co">#&gt;   cohort  estimate         se      p_value selected</span></span>
+<span id="cb7-13"><a href="#cb7-13" tabindex="-1"></a><span class="co">#&gt; 1      2 -1.425100 0.12554417 7.299814e-30     TRUE</span></span>
+<span id="cb7-14"><a href="#cb7-14" tabindex="-1"></a><span class="co">#&gt; 2      3  0.000000 0.00000000           NA    FALSE</span></span>
+<span id="cb7-15"><a href="#cb7-15" tabindex="-1"></a><span class="co">#&gt; 3      4  1.426826 0.09635078 1.287847e-49     TRUE</span></span></code></pre></div>
+<p>The true effects are
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mi>−</mi><mn>1.6</mn><mo>,</mo><mn>0</mn><mo>,</mo><mn>1.333</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(-1.6, 0, 1.333)</annotation></semantics></math>,
+meaning cohort 3’s true effect is zero. <code>fetwfe()</code> selects
+out cohort 3 (returning <code>selected = FALSE</code>, an estimate of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mn>0</mn><annotation encoding="application/x-tex">0</annotation></semantics></math>,
+and <code>p_value = NA</code>) and recovers cohorts 2 and 4 with
+<code>selected = TRUE</code> and finite standard errors and p-values.
+Under the mapping above, cohort 3 is “fail to reject (and conclude
+zero)” while cohorts 2 and 4 are “reject.” The estimator’s selection
+verdict matches the known truth.</p>
+</div>
+<div id="scope-the-post-treatment-zero-effect-test" class="section level2">
+<h2>Scope: the post-treatment zero-effect test</h2>
+<p>Right now, <code>fetwfe</code> estimates only post-treatment effects
+(event times
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>e</mi><mo>≥</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">e \geq 0</annotation></semantics></math>).
+So this example is specifically a <strong>post-treatment</strong>
+zero-effect test surfaced through <code>catt_df</code>. The same
+selection consistency logic would extend to two further tests if the
+corresponding specifications were added later: selecting out
+pre-treatment placebo coefficients would give a <strong>parallel trends
+test</strong>, and selecting out parameters for heterogeneous trends
+would give a <strong>homogeneous trends test</strong>. The package
+doesn’t estimate those terms today, and this vignette makes no claim to
+run either test. They’re noted only as natural extensions of the same
+<code>selected</code> reasoning.</p>
+</div>
+</div>
+<div id="references" class="section level1">
+<h1>References</h1>
+<p>Callaway, B., and Sant’Anna, P. H. C. (2021).
+“Difference-in-Differences with Multiple Time Periods.” <em>Journal of
+Econometrics</em> 225(2), 200–230.</p>
+<p>Chernozhukov, V., Chetverikov, D., and Kato, K. (2013). “Gaussian
+Approximations and Multiplier Bootstrap for Maxima of Sums of
+High-Dimensional Random Vectors.” <em>The Annals of Statistics</em>
+41(6), 2786–2819.</p>
+<p>Faletto, G. (2025). “Fused Extended Two-Way Fixed Effects for
+Difference-in-Differences with Staggered Adoptions.” <em>arXiv
+preprint</em> <a href="https://arxiv.org/abs/2312.05985">arXiv:2312.05985</a>.</p>
+</div>
+
+
+
+<!-- code folding -->
+
+
+
+</body>
+</html>

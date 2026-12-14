@@ -14,14 +14,14 @@ make_es_panel <- function(
 ) {
 	set.seed(seed)
 	coefs <- genCoefs(
-		R = R,
+		G = R,
 		T = T,
 		d = d,
 		density = 0.5,
 		eff_size = eff_size,
 		seed = seed
 	)
-	simulateData(coefs, N = N, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+	simulateData(coefs, N = N, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = seed)
 }
 
 # ------------------------------------------------------------------------------
@@ -46,7 +46,6 @@ test_that("eventStudy returns expected structure", {
 			"p_value"
 		)
 	)
-	# T = 6, so max_event = 4, length = 5
 	expect_equal(nrow(es), 5L)
 	expect_equal(es$event_time, 0:4)
 	# Estimate and SE columns are numeric, finite, non-negative SE
@@ -61,7 +60,7 @@ test_that("eventStudy returns expected structure", {
 # Event time 0 cells: cohort 1 at t=2, cohort 2 at t=3.
 # Pooled estimate = (n_1 / (n_1 + n_2)) * tes[idx(1, 0)] +
 #                   (n_2 / (n_1 + n_2)) * tes[idx(2, 0)]
-# where idx(r_idx, e) = first_inds[r_idx] + e.
+# where idx(g_idx, e) = first_inds[g_idx] + e.
 # ------------------------------------------------------------------------------
 test_that("eventStudy ETWFE point estimates match hand-computed weights x tes", {
 	sim <- make_es_panel(R = 2, T = 4, d = 0, N = 500)
@@ -83,7 +82,7 @@ test_that("eventStudy ETWFE point estimates match hand-computed weights x tes", 
 	expected_e1 <- w1 * tes[first_inds[1] + 1] + w2 * tes[first_inds[2] + 1]
 	expect_equal(es$estimate[2], expected_e1, tolerance = 1e-10)
 
-	# Event time 2: V_2 = {1} only (cohort 2 needs r+1+e = 3+2 = 5 > T = 4)
+	# Event time 2: V_2 = {1} only (cohort 2 needs g+1+e = 3+2 = 5 > T = 4)
 	expected_e2 <- tes[first_inds[1] + 2]
 	expect_equal(es$estimate[3], expected_e2, tolerance = 1e-10)
 	expect_equal(es$n_cohorts, c(2L, 2L, 1L))
@@ -144,7 +143,7 @@ test_that("eventStudy BETWFE: estimate is 0 when all cells at e are selected out
 	es <- eventStudy(res)
 
 	tes <- res$beta_hat[res$treat_inds]
-	first_inds <- getFirstInds(R = res$R, T = res$T)
+	first_inds <- getFirstInds(G = res$G, T = res$T)
 	for (k in seq_len(nrow(es))) {
 		e <- es$event_time[k]
 		V_e <- which(seq_len(res$R) <= res$T - 1L - e)
@@ -260,7 +259,7 @@ test_that(".compute_cluster_robust_sandwich matches hand-rolled Liang-Zeger on a
 # ------------------------------------------------------------------------------
 # Test 7: plot methods return ggplot objects with expected layer structure.
 # ------------------------------------------------------------------------------
-test_that("plot.fetwfe / plot.etwfe / plot.betwfe return ggplot objects", {
+test_that("plot.fetwfe / plot.fetwfe_etwfe / plot.betwfe return ggplot objects", {
 	skip_if_not_installed("ggplot2")
 	sim <- make_es_panel(R = 3, T = 6, d = 0, N = 200)
 	res_f <- fetwfeWithSimulatedData(sim, q = 0.5)
@@ -272,10 +271,14 @@ test_that("plot.fetwfe / plot.etwfe / plot.betwfe return ggplot objects", {
 	expect_s3_class(p_f, "ggplot")
 	expect_s3_class(p_e, "ggplot")
 	expect_s3_class(p_b, "ggplot")
-	# Each plot has the three layers we added (hline, errorbar, point)
-	expect_equal(length(p_f$layers), 3L)
-	expect_equal(length(p_e$layers), 3L)
-	expect_equal(length(p_b$layers), 3L)
+	# Each plot's default view is `event_study` (since #29's plot dispatch
+	# reintroduces the default), with four layers: line, point, errorbar,
+	# hline. The pre-#29 event-study plot had three (no connecting line);
+	# the line is a real visualization improvement for event-study
+	# trajectories.
+	expect_equal(length(p_f$layers), 4L)
+	expect_equal(length(p_e$layers), 4L)
+	expect_equal(length(p_b$layers), 4L)
 })
 
 # ------------------------------------------------------------------------------
@@ -297,6 +300,7 @@ test_that("eventStudy errors on objects of unsupported class", {
 # dimensions.
 # ------------------------------------------------------------------------------
 test_that("eventStudy works on a fit from an auto-truncated panel", {
+	skip_if_not_installed("lme4")
 	df_bad <- generate_bad_panel_data(N = 200, T = 10, seed = 123)
 
 	# Auto-truncation surface: the documented "auto-truncated" warning fires
@@ -334,7 +338,7 @@ test_that("eventStudy works on a fit from an auto-truncated panel", {
 	)
 
 	# Event times span 0..(T_post - 2). With T_post >= 3, event_times has
-	# >= 2 entries. The documented schema is `e = 0..(T_post - 2)`.
+	# >= 2 entries.
 	T_post <- res$T
 	expect_equal(es$event_time, seq.int(0L, T_post - 2L))
 	# At least 2 retained cohorts (the truncation produces >= 2 cohorts here

@@ -141,6 +141,7 @@ processCovs_reference <- function(
 # Test 1: Check that valid input produces a list with the expected output elements.
 # ------------------------------------------------------------------------------
 test_that("etwfe returns expected output structure with valid input", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 5, R = 2, seed = 123)
 
 	result <- etwfe(
@@ -184,7 +185,7 @@ test_that("etwfe returns expected output structure with valid input", {
 	# Also check that catt_df is a data frame with the expected column names.
 	expect_s3_class(result$catt_df, "data.frame")
 	expect_true(all(
-		c("Cohort", "Estimated TE", "SE", "ConfIntLow", "ConfIntHigh") %in%
+		c("cohort", "estimate", "se", "ci_low", "ci_high") %in%
 			colnames(result$catt_df)
 	))
 })
@@ -332,6 +333,7 @@ test_that("etwfe errors when response is not numeric", {
 # Test 9: Warning when alpha > 0.5.
 # ------------------------------------------------------------------------------
 test_that("etwfe warns when alpha > 0.5", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 5, R = 2, seed = 123)
 
 	expect_warning(
@@ -431,6 +433,7 @@ test_that("etwfe errors when data has fewer than 4 rows", {
 # Test 13: Test that the function returns a standard error
 # ------------------------------------------------------------------------------
 test_that("etwfe returns att_se", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 5, R = 2, seed = 123)
 
 	result1 <- etwfe(
@@ -451,6 +454,7 @@ test_that("etwfe returns att_se", {
 # Test 14: Test that a warning is thrown when all covariates are constant.
 # ------------------------------------------------------------------------------
 test_that("etwfe warns when all covariates are removed due to constant values", {
+	skip_if_not_installed("lme4")
 	df_const <- generate_panel_data(N = 30, T = 5, R = 2, seed = 101)
 	# Set both covariates to a constant value
 	df_const$cov1 <- 1
@@ -467,8 +471,7 @@ test_that("etwfe warns when all covariates are removed due to constant values", 
 			verbose = FALSE
 		),
 		regexp = "All remaining covariates were removed because they were constant across units",
-		fixed = TRUE, # literal match
-		all = FALSE # accept extra warnings
+		fixed = TRUE # literal match
 	)
 })
 
@@ -476,6 +479,7 @@ test_that("etwfe warns when all covariates are removed due to constant values", 
 # Test 15: Test that the overall ATT (att_hat) is numeric and non-missing.
 # ------------------------------------------------------------------------------
 test_that("etwfe returns a valid numeric overall ATT", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 5, R = 2, seed = 202)
 
 	result <- etwfe(
@@ -541,6 +545,7 @@ test_that("minimal data set requires provided noise variance", {
 # Test 18: Test that function works on only two cohorts
 # ------------------------------------------------------------------------------
 test_that("etwfe works on only two cohorts", {
+	skip_if_not_installed("lme4")
 	# Create a balanced panel with N = 6 units and T = 5 time periods.
 	df <- generate_panel_data(N = 30, T = 10, R = 2, seed = 202)
 
@@ -559,24 +564,27 @@ test_that("etwfe works on only two cohorts", {
 })
 
 # ------------------------------------------------------------------------------
-# Test 19: Test that at least 2 treated cohorts requires
+# Test 19: A single treated cohort (G = 1) is now supported (#112).
 # ------------------------------------------------------------------------------
-test_that("at least two treated cohorts required", {
-	# Create a balanced panel with N = 3 units and T = 3 time periods.
+test_that("single treated cohort (G = 1) is supported", {
+	skip_if_not_installed("lme4")
+	# A balanced panel with N = 30 units and T = 10 periods. With R = 1 the
+	# helper produces a single treated cohort (adopting at t = 2) plus
+	# never-treated units.
 	df <- generate_panel_data(N = 30, T = 10, R = 1, seed = 202)
 
-	expect_error(
-		etwfe(
-			pdata = df,
-			time_var = "time",
-			unit_var = "unit",
-			treatment = "treatment",
-			covs = c("cov1", "cov2"),
-			response = "y",
-			verbose = FALSE
-		),
-		"Only one treated cohort detected in data. Currently fetwfe and etwfe only support data sets with at least two treated cohorts."
+	res <- etwfe(
+		pdata = df,
+		time_var = "time",
+		unit_var = "unit",
+		treatment = "treatment",
+		covs = c("cov1", "cov2"),
+		response = "y",
+		verbose = FALSE
 	)
+	expect_s3_class(res, "fetwfe_etwfe")
+	expect_equal(res$G, 1)
+	expect_true(is.finite(res$att_hat))
 })
 
 
@@ -811,7 +819,7 @@ test_that("processCovs vectorized output matches reference with non-lex-sortable
 test_that("etwfeWithSimulatedData end-to-end unchanged after processCovs rewrite", {
 	set.seed(20260519)
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 5,
 		d = 2,
 		density = 0.5,
@@ -822,7 +830,8 @@ test_that("etwfeWithSimulatedData end-to-end unchanged after processCovs rewrite
 		coefs,
 		N = 60,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 20260519
 	)
 	res <- etwfeWithSimulatedData(sim)
 	# Smoke check: the rewrite doesn't introduce NaN/Inf on the standard
@@ -868,6 +877,8 @@ test_that("Overall and cohort-specific treatment effects are valid", {
 # (processCovs() should issue a warning but continue.)
 # ------------------------------------------------------------------------------
 test_that("Estimator works with no covariates again", {
+	skip_if_not_installed("dplyr")
+	skip_if_not_installed("lme4")
 	set.seed(123456L)
 
 	# 5 time periods, 30 individuals, and 4 waves of treatment
@@ -946,6 +957,7 @@ test_that("Estimator works with no covariates again", {
 # Test 26: Test that adding ridge regularization works
 # ------------------------------------------------------------------------------
 test_that("adding ridge regularization to etwfe works", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 5, R = 2, seed = 202)
 
 	result <- etwfe(
@@ -978,6 +990,9 @@ test_that("adding ridge regularization to etwfe works", {
 })
 
 test_that("data application works with ridge penalty", {
+	# Slow real-data divorce ridge-penalty check (#495).
+	skip_on_cran()
+	skip_if_not_installed("bacondecomp")
 	set.seed(23451)
 
 	library(bacondecomp)
@@ -1062,7 +1077,9 @@ test_that("etwfe handles factor covariates appropriately", {
 # ------------------------------------------------------------------------------
 # Test 29: Check that tibbles work
 # ------------------------------------------------------------------------------
-test_that("tibbles work as input to fewtfe", {
+test_that("tibbles work as input to etwfe", {
+	skip_if_not_installed("lme4")
+	skip_if_not_installed("tibble")
 	df <- generate_panel_data(N = 30, T = 5, R = 2, seed = 123) # uses N = 30, T = 10 by default
 
 	result <- etwfe(
@@ -1106,7 +1123,7 @@ test_that("tibbles work as input to fewtfe", {
 	# Also check that catt_df is a data frame with the expected column names.
 	expect_s3_class(result$catt_df, "data.frame")
 	expect_true(all(
-		c("Cohort", "Estimated TE", "SE", "ConfIntLow", "ConfIntHigh") %in%
+		c("cohort", "estimate", "se", "ci_low", "ci_high") %in%
 			colnames(result$catt_df)
 	))
 })
@@ -1115,6 +1132,7 @@ test_that("tibbles work as input to fewtfe", {
 # Test 30: Error when a cohort contains fewer than d + 1 units
 # ------------------------------------------------------------------------------
 test_that("etwfe throws error when a cohort contains fewer than d + 1 units", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 10, R = 9, seed = 123)
 
 	expect_error(
@@ -1131,29 +1149,22 @@ test_that("etwfe throws error when a cohort contains fewer than d + 1 units", {
 	)
 
 	expect_warning(
-		etwfe(
-			pdata = df,
-			time_var = "time",
-			unit_var = "unit",
-			treatment = "treatment",
-			covs = c("cov1", "cov2"),
-			response = "y",
-			verbose = FALSE,
-			add_ridge = TRUE
+		expect_warning(
+			res <- etwfe(
+				pdata = df,
+				time_var = "time",
+				unit_var = "unit",
+				treatment = "treatment",
+				covs = c("cov1", "cov2"),
+				response = "y",
+				verbose = FALSE,
+				add_ridge = TRUE
+			),
+			"At least one cohort contains fewer than d \\+ 1 units\\. The design matrix is rank-deficient\\. Calculating standard errors will not be possible, and estimating treatment effects is only possible using add_ridge = TRUE\\."
 		),
-		"At least one cohort contains fewer than d \\+ 1 units\\. The design matrix is rank-deficient\\. Calculating standard errors will not be possible, and estimating treatment effects is only possible using add_ridge = TRUE\\."
+		"not invertible",
+		fixed = TRUE
 	)
-
-	res <- suppressWarnings(etwfe(
-		pdata = df,
-		time_var = "time",
-		unit_var = "unit",
-		treatment = "treatment",
-		covs = c("cov1", "cov2"),
-		response = "y",
-		verbose = FALSE,
-		add_ridge = TRUE
-	))
 
 	expect_false(res$calc_ses)
 	expect_true(is.na(res$att_se))
@@ -1162,36 +1173,39 @@ test_that("etwfe throws error when a cohort contains fewer than d + 1 units", {
 })
 
 # ------------------------------------------------------------------------------
-# Test: etwfe surfaces P_value but not selected in catt_df
+# Test: etwfe surfaces p_value but not selected in catt_df
 # ------------------------------------------------------------------------------
-test_that("etwfe surfaces P_value but not selected in catt_df", {
+test_that("etwfe surfaces p_value but not selected in catt_df", {
 	set.seed(2026)
-	sim <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+	sim <- genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+	# coefs built without a seed: continue the ambient RNG (seed = NA, #250).
 	dat <- simulateData(
 		sim,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = NA
 	)
 	res <- etwfeWithSimulatedData(dat, verbose = FALSE)
 
-	expect_true("P_value" %in% colnames(res$catt_df))
+	expect_true("p_value" %in% colnames(res$catt_df))
 	expect_false("selected" %in% colnames(res$catt_df))
 
 	expect_true("att_p_value" %in% names(res))
 	expect_false("att_selected" %in% names(res))
 	expect_length(res$att_p_value, 1)
 
-	# P_value is in [0, 1] for non-NA entries.
-	non_na <- !is.na(res$catt_df$P_value)
-	expect_true(all(res$catt_df$P_value[non_na] >= 0))
-	expect_true(all(res$catt_df$P_value[non_na] <= 1))
+	# p_value is in [0, 1] for non-NA entries.
+	non_na <- !is.na(res$catt_df$p_value)
+	expect_true(all(res$catt_df$p_value[non_na] >= 0))
+	expect_true(all(res$catt_df$p_value[non_na] <= 1))
 })
 
 # ------------------------------------------------------------------------------
 # Test: etwfe auto-truncates a no-never-treated panel (default)
 # ------------------------------------------------------------------------------
 test_that("etwfe auto-truncates a panel with no never-treated units (default)", {
+	skip_if_not_installed("lme4")
 	df_bad <- generate_bad_panel_data(N = 200, T = 10, seed = 123)
 
 	expect_warning(
@@ -1206,7 +1220,7 @@ test_that("etwfe auto-truncates a panel with no never-treated units (default)", 
 		),
 		"auto-truncated"
 	)
-	expect_s3_class(res, "etwfe")
+	expect_s3_class(res, "fetwfe_etwfe")
 	expect_true(is.finite(res$att_hat))
 	expect_s3_class(res$catt_df, "data.frame")
 })
@@ -1221,6 +1235,7 @@ test_that("etwfe auto-truncates a panel with no never-treated units (default)", 
 # exactly, which a finiteness-only check would pass vacuously.
 # ------------------------------------------------------------------------------
 test_that("etwfe cluster SE is finite and positive on an auto-truncated panel", {
+	skip_if_not_installed("lme4")
 	df_bad <- generate_bad_panel_data(N = 200, T = 10, seed = 123)
 
 	expect_warning(
@@ -1237,7 +1252,7 @@ test_that("etwfe cluster SE is finite and positive on an auto-truncated panel", 
 		),
 		"auto-truncated"
 	)
-	expect_s3_class(res, "etwfe")
+	expect_s3_class(res, "fetwfe_etwfe")
 	expect_true(is.finite(res$att_se))
 	expect_false(is.na(res$att_se))
 	expect_gt(res$att_se, 0)
@@ -1277,55 +1292,14 @@ test_that("etwfe errors cleanly when no-never-treated truncation would yield < 2
 })
 
 # ------------------------------------------------------------------------------
-# Helpers for se_type tests: small F1-conforming and AR(1)-corrupted panels.
-# simulateData() produces F1-conforming shocks only; for the serially-correlated
-# fixture we add an AR(1) shock per unit on top of the simulated response.
-# ------------------------------------------------------------------------------
-make_se_type_panel <- function(seed = 2026, N = 120) {
-	set.seed(seed)
-	sim_coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
-	simulateData(sim_coefs, N = N, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
-}
-
-make_ar1_panel <- function(seed = 7, N = 150, rho = 0.85, sd_e = 1) {
-	set.seed(seed)
-	sim_coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
-	sim <- simulateData(
-		sim_coefs,
-		N = N,
-		sig_eps_sq = 0.5,
-		sig_eps_c_sq = 0.5
-	)
-	pdata <- sim$pdata
-	pdata <- pdata[order(pdata$unit, pdata$time), ]
-	units <- unique(pdata$unit)
-	T_ <- length(unique(pdata$time))
-	set.seed(seed + 100)
-	for (u in units) {
-		idx <- which(pdata$unit == u)
-		ar <- numeric(T_)
-		ar[1] <- rnorm(1, sd = sd_e / sqrt(1 - rho^2))
-		for (t in 2:T_) {
-			ar[t] <- rho * ar[t - 1] + rnorm(1, sd = sd_e)
-		}
-		pdata[idx, sim$response] <- pdata[idx, sim$response] + ar
-	}
-	sim$pdata <- pdata
-	sim
-}
-
-# ------------------------------------------------------------------------------
 # Test: etwfe with se_type omitted matches se_type = "default"
 # ------------------------------------------------------------------------------
-test_that("etwfe se_type omitted matches se_type = 'default'", {
-	sim <- make_se_type_panel()
-	res_omit <- etwfeWithSimulatedData(sim)
-	res_def <- etwfeWithSimulatedData(sim, se_type = "default")
-	# Compared at the default tolerance (#541).
-	expect_equal(res_omit$att_se, res_def$att_se)
-	expect_equal(res_omit$catt_ses, res_def$catt_ses)
-	expect_equal(res_omit$att_hat, res_def$att_hat)
-	expect_equal(res_omit$catt_hats, res_def$catt_hats)
+test_that("etwfeWithSimulatedData() se_type omitted matches se_type = 'default'", {
+	expect_se_type_omitted_matches_default(etwfeWithSimulatedData)
+})
+
+test_that("etwfe() se_type omitted matches se_type = 'default'", {
+	expect_se_type_omitted_matches_default(estimator_fit_with_sim(etwfe))
 })
 
 # ------------------------------------------------------------------------------

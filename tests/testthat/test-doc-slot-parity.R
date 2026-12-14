@@ -65,6 +65,35 @@
 	unique(trimws(unlist(strsplit(result, ","))))
 }
 
+# Direct \item children of the \value{} node -- top-level @return slots only,
+# NOT the nested $internal sub-slots. A slot documented twice at the top level
+# is a bug (the #206 ci_type duplicate); the intentional top-level/$internal
+# dual-documentation of X_ints / y / X_final / y_final / calc_ses (#154, #180)
+# is not, so this deliberately does not recurse the way .extract_value_items().
+.extract_top_level_value_items <- function(rd) {
+	value_idx <- which(sapply(
+		rd,
+		function(n) identical(attr(n, "Rd_tag"), "\\value")
+	))
+	if (length(value_idx) == 0L) {
+		return(character(0))
+	}
+	keys <- character(0)
+	for (child in rd[[value_idx[1L]]]) {
+		if (
+			is.list(child) &&
+				identical(attr(child, "Rd_tag"), "\\item") &&
+				length(child) >= 1L
+		) {
+			keys <- c(
+				keys,
+				paste(unlist(lapply(child[[1L]], as.character)), collapse = "")
+			)
+		}
+	}
+	trimws(unlist(strsplit(keys, ",")))
+}
+
 # ------------------------------------------------------------------------------
 # Test 1: @return slot parity for the 4 public estimators and their 3 wrappers.
 #
@@ -79,7 +108,7 @@
 
 test_that("public estimator @return blocks match live names()", {
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 5,
 		d = 0,
 		density = 0.5,
@@ -90,7 +119,8 @@ test_that("public estimator @return blocks match live names()", {
 		coefs,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 20260517
 	)
 
 	cases <- list(
@@ -150,6 +180,42 @@ test_that("public estimator @return blocks match live names()", {
 				length(extra),
 				" slot(s) documented but not in live names(): ",
 				paste(extra, collapse = ", ")
+			)
+		)
+	}
+})
+
+# ------------------------------------------------------------------------------
+# Test 1b (#206): no @return \item is documented twice at the top level.
+#
+# .extract_value_items()'s unique() (and the setequal() comparisons above) is
+# duplicate-insensitive, so a doubled top-level \item{} collapsed to one entry
+# and shipped to the rendered manual undetected (the ci_type duplicate in
+# ?fetwfe / ?fetwfeWithSimulatedData that #206 fixed). Check only the top-level
+# slots, excluding the intentional $internal dual-doc (#154, #180).
+# ------------------------------------------------------------------------------
+
+test_that("public estimator @return blocks contain no duplicate \\item names (#206)", {
+	db <- .get_rd_db()
+	rd_keys <- c(
+		"fetwfe.Rd",
+		"fetwfeWithSimulatedData.Rd",
+		"etwfe.Rd",
+		"etwfeWithSimulatedData.Rd",
+		"betwfe.Rd",
+		"betwfeWithSimulatedData.Rd",
+		"twfeCovs.Rd",
+		"twfeCovsWithSimulatedData.Rd"
+	)
+	for (rd_key in rd_keys) {
+		raw <- .extract_top_level_value_items(db[[rd_key]])
+		dups <- unique(raw[duplicated(raw)])
+		expect_true(
+			length(dups) == 0L,
+			info = paste0(
+				rd_key,
+				" documents these @return \\item(s) more than once: ",
+				paste(dups, collapse = ", ")
 			)
 		)
 	}
@@ -216,10 +282,9 @@ test_that("cross-class slot inventory matches the documented divergence table", 
 	# Each entry's `classes` is the exact set the slot should appear in;
 	# `rationale` documents why.
 	DIVERGENT_SLOTS <- list(
-		"alpha" = list(
-			classes = c("fetwfe", "etwfe", "betwfe"),
-			rationale = "twfeCovs has no inference output (no SEs, p-values, or CIs), so no alpha."
-		),
+		# `alpha` was divergent until #204; twfeCovs now carries it too (it
+		# threads the user's alpha into the default simultaneous catt_df band),
+		# so `alpha` is a universal slot (no DIVERGENT_SLOTS entry).
 		"att_selected" = list(
 			classes = c("fetwfe", "betwfe"),
 			rationale = "Only the selection-based (bridge-penalty) estimators perform selection."
@@ -251,21 +316,65 @@ test_that("cross-class slot inventory matches the documented divergence table", 
 		"theta_hat" = list(
 			classes = c("fetwfe"),
 			rationale = "Only fetwfe applies the bridge fusion transform; theta_hat is the transformed coefficient vector."
+		),
+		# v1.13.0 (#164): the CV-tuned lambda-selection knob lives only on
+		# the bridge-penalty estimators.
+		"lambda_selection" = list(
+			classes = c("fetwfe", "betwfe"),
+			rationale = "Only bridge-penalty estimators have a lambda penalty to tune."
+		),
+		"cv_folds" = list(
+			classes = c("fetwfe", "betwfe"),
+			rationale = "Only bridge-penalty estimators have a lambda penalty to tune."
+		),
+		"cv_seed" = list(
+			classes = c("fetwfe", "betwfe"),
+			rationale = "Only bridge-penalty estimators have a lambda penalty to tune."
+		),
+		# #40: the event-study fusion option lives only on fetwfe -- the sole
+		# estimator that applies the bridge fusion transform.
+		"fusion_structure" = list(
+			classes = c("fetwfe"),
+			rationale = "Only fetwfe applies the bridge fusion transform; fusion_structure selects which inverse-fusion differences matrix (cohort two-way vs. event-study) is used for the treatment-effect block."
+		),
+		# #236: the user-supplied custom fusion matrix D_N (and its inverted
+		# block d_inv_treat) live only on fetwfe -- the sole estimator that
+		# applies the bridge fusion transform.
+		"fusion_matrix" = list(
+			classes = c("fetwfe"),
+			rationale = "Only fetwfe applies the bridge fusion transform; fusion_matrix is the optional user-supplied forward differences matrix D_N that overrides fusion_structure for the treatment-effect block."
+		),
+		"d_inv_treat" = list(
+			classes = c("fetwfe"),
+			rationale = "Only fetwfe applies the bridge fusion transform; internal$d_inv_treat is solve(fusion_matrix), the inverted custom treatment-effect block consumed by eventStudy() / simultaneousCIs()."
 		)
 	)
 
-	# Effective slot set per class: fetwfe's $internal sublist is flattened
-	# so its child slots count as top-level for cross-class comparison.
-	# (User-access paths are different — fit$X_ints vs fit$internal$X_ints —
-	# but the value, semantic, and presence are equivalent across classes.)
+	# Effective slot set per class: the `$internal` sublist is flattened
+	# for ALL four classes so its child slots count as top-level for
+	# cross-class comparison. (User-access paths are different —
+	# `fit$X_ints` vs `fit$internal$X_ints` — but the value, semantic,
+	# and presence are equivalent across classes.) Post-#144 the
+	# OLS-family also carries `$internal` (in addition to duplicating
+	# the same slots at top level for backward compat); flattening
+	# all four classes here keeps the comparison symmetric.
 	effective_slots <- list(
 		fetwfe = c(
 			setdiff(fetwfe:::.EXPECTED_SLOTS_FETWFE, "internal"),
 			fetwfe:::.EXPECTED_INTERNAL_SLOTS_FETWFE
 		),
-		etwfe = fetwfe:::.EXPECTED_SLOTS_ETWFE,
-		betwfe = fetwfe:::.EXPECTED_SLOTS_BETWFE,
-		twfeCovs = fetwfe:::.EXPECTED_SLOTS_TWFECOVS
+		etwfe = c(
+			setdiff(fetwfe:::.EXPECTED_SLOTS_ETWFE, "internal"),
+			fetwfe:::.EXPECTED_INTERNAL_SLOTS_ETWFE
+		),
+		betwfe = c(
+			setdiff(fetwfe:::.EXPECTED_SLOTS_BETWFE, "internal"),
+			fetwfe:::.EXPECTED_INTERNAL_SLOTS_BETWFE
+		),
+		twfeCovs = c(
+			setdiff(fetwfe:::.EXPECTED_SLOTS_TWFECOVS, "internal"),
+			fetwfe:::.EXPECTED_INTERNAL_SLOTS_TWFECOVS
+		)
 	)
 	all_classes <- names(effective_slots)
 	universe <- unique(unlist(effective_slots))
@@ -312,13 +421,13 @@ test_that("cross-class slot inventory matches the documented divergence table", 
 # Parallel to Test 1 but for the event-study aggregation surface. The
 # eventStudy() @return uses \describe{\item{KEY}{...}} structure so we
 # reuse the existing .extract_value_items() parser. Covers all three
-# estimator classes that eventStudy() accepts (fetwfe, etwfe, betwfe;
-# twfeCovs is rejected with a stop() per R/event_study.R:67-69).
+# estimators that eventStudy() accepts (fetwfe, etwfe, betwfe; twfeCovs
+# is rejected with a stop()).
 # ------------------------------------------------------------------------------
 
 test_that("eventStudy() @return matches live names() across estimator classes (#84 item 4)", {
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 5,
 		d = 0,
 		density = 0.5,
@@ -329,7 +438,8 @@ test_that("eventStudy() @return matches live names() across estimator classes (#
 		coefs,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 20260517
 	)
 
 	fits <- list(
@@ -381,7 +491,7 @@ test_that("eventStudy() @return matches live names() across estimator classes (#
 test_that("tidy.eventStudy() schema is locked across conf.int branches (#84 item 4)", {
 	skip_if_not_installed("broom")
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 5,
 		d = 0,
 		density = 0.5,
@@ -392,7 +502,8 @@ test_that("tidy.eventStudy() schema is locked across conf.int branches (#84 item
 		coefs,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 20260517
 	)
 
 	fits <- list(
@@ -440,4 +551,116 @@ test_that("tidy.eventStudy() schema is locked across conf.int branches (#84 item
 			)
 		)
 	}
+})
+
+# ------------------------------------------------------------------------------
+# Test 6 (#495): no exported function's help page is internal, and no help page
+# outside the internal ones names the withheld debiasedATT().
+# ------------------------------------------------------------------------------
+
+.rd_is_internal <- function(rd) {
+	any(vapply(
+		rd,
+		function(n) {
+			identical(attr(n, "Rd_tag"), "\\keyword") &&
+				identical(trimws(paste(unlist(n), collapse = "")), "internal")
+		},
+		logical(1)
+	))
+}
+
+.rd_aliases <- function(rd) {
+	al <- rd[vapply(
+		rd,
+		function(n) identical(attr(n, "Rd_tag"), "\\alias"),
+		logical(1)
+	)]
+	vapply(
+		al,
+		function(n) trimws(paste(unlist(n), collapse = "")),
+		character(1)
+	)
+}
+
+test_that("no exported help page names the withheld debiasedATT() (#495)", {
+	db <- .get_rd_db()
+	expect_true("fetwfe.Rd" %in% names(db))
+	expect_false(.rd_is_internal(db[["fetwfe.Rd"]]))
+	expect_true(.rd_is_internal(db[["debiasedATT.Rd"]]))
+
+	mentions <- names(db)[vapply(
+		db,
+		function(rd) {
+			grepl(
+				"debiasedATT",
+				paste(as.character(rd), collapse = ""),
+				fixed = TRUE
+			)
+		},
+		logical(1)
+	)]
+	expect_true("debiasedATT.Rd" %in% mentions)
+	offenders <- mentions[!vapply(db[mentions], .rd_is_internal, logical(1))]
+	expect_identical(offenders, character(0), info = toString(offenders))
+
+	expect_true("debiasedATT" %in% .rd_aliases(db[["debiasedATT.Rd"]]))
+	internal_pages <- names(db)[vapply(db, .rd_is_internal, logical(1))]
+	exported_internal <- intersect(
+		as.character(unlist(
+			lapply(db[internal_pages], .rd_aliases),
+			use.names = FALSE
+		)),
+		getNamespaceExports("fetwfe")
+	)
+	expect_identical(
+		exported_internal,
+		character(0),
+		info = toString(exported_internal)
+	)
+})
+
+# ------------------------------------------------------------------------------
+# Test 7 (#567): every help page's @examples block (including \dontrun{} and
+# \donttest{} bodies) parses as valid R code. R CMD check leaves \dontrun{}
+# commented out and pkgdown only warns on parse failures, so without this test
+# an uncommented prose line inside @examples (like #567) passes both.
+# ------------------------------------------------------------------------------
+
+test_that("all help-page examples parse cleanly including dontrun/donttest (#567)", {
+	db <- .get_rd_db()
+	expect_true("simulateDataCore.Rd" %in% names(db))
+
+	tf <- tempfile(fileext = ".R")
+	on.exit(unlink(tf), add = TRUE)
+
+	n_with_examples <- 0L
+	bad <- character(0)
+	for (nm in sort(names(db))) {
+		if (file.exists(tf)) {
+			unlink(tf)
+		}
+		tools::Rd2ex(
+			db[[nm]],
+			out = tf,
+			commentDontrun = FALSE,
+			commentDonttest = FALSE
+		)
+		if (!file.exists(tf) || file.info(tf)$size == 0L) {
+			next
+		}
+		n_with_examples <- n_with_examples + 1L
+		err <- tryCatch(
+			{
+				parse(file = tf)
+				NULL
+			},
+			error = function(e) conditionMessage(e)
+		)
+		if (!is.null(err)) {
+			bad <- c(bad, paste0(nm, ": ", err))
+		}
+	}
+
+	expect_gt(n_with_examples, 0L)
+	expect_identical(bad, character(0), info = paste(bad, collapse = "\n"))
 })

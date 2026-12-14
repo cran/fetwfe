@@ -19,10 +19,8 @@ coef.betwfe <- function(object, ...) {
 #
 # `betwfe` is the hybrid: has `att_selected` and lambda.* slots like
 # fetwfe (so `show_att_selected = TRUE`, `show_lambda = TRUE`), but
-# `X_ints` / `y` / `calc_ses` live at the TOP level like etwfe (so the
-# three `_path` extractor functions read top-level fields, NOT the
-# `$internal`-nested shape that fetwfe uses). Asymmetry documented at
-# .plans/feat-etwfe-betwfe-vignette-17/PLAN.md.
+# `X_ints` / `y` / `calc_ses` live at the TOP level (so the three `_path`
+# extractor functions read top-level fields).
 #—--------------------------------------------------------------------
 #' @export
 print.betwfe <- function(
@@ -30,6 +28,7 @@ print.betwfe <- function(
 	max_cohorts = getOption("betwfe.max_cohorts", 10),
 	order_by = c("cohort", "estimate", "abs_estimate", "pvalue", "none"),
 	show_internal = FALSE,
+	max_event_times = getOption("betwfe.max_event_times", 10),
 	...
 ) {
 	.print_estimator_output(
@@ -43,6 +42,7 @@ print.betwfe <- function(
 		max_cohorts = max_cohorts,
 		order_by = match.arg(order_by),
 		show_internal = show_internal,
+		max_event_times = max_event_times,
 		...
 	)
 }
@@ -71,7 +71,7 @@ print.summary.betwfe <- function(x, ...) {
 #-------------------------------------------------------------------------------
 # Constructor validator (#85). See R/fetwfe_class.R for the design rationale.
 # BETWFE is the hybrid: has `att_selected` and lambda.* slots like fetwfe,
-# but X_ints/y/X_final/y_final/calc_ses are at TOP level like etwfe.
+# but X_ints/y/X_final/y_final/calc_ses are at TOP level.
 #-------------------------------------------------------------------------------
 
 .EXPECTED_SLOTS_BETWFE <- c(
@@ -95,12 +95,16 @@ print.summary.betwfe <- function(x, ...) {
 	"lambda.min_model_size",
 	"lambda_star",
 	"lambda_star_model_size",
+	"lambda_selection",
+	"cv_folds",
+	"cv_seed",
 	"X_ints",
 	"y",
 	"X_final",
 	"y_final",
 	"N",
 	"T",
+	"G",
 	"R",
 	"d",
 	"p",
@@ -113,7 +117,31 @@ print.summary.betwfe <- function(x, ...) {
 	"time_var",
 	"unit_var",
 	"treatment",
-	"covs"
+	"covs",
+	"ci_type",
+	# #460: whether the fit-time cohort-family simultaneous band was actually
+	# applied to `catt_df`. Mirrors its position in the out-list literal
+	# (`R/utility.R`), immediately after `ci_type`.
+	"catt_band_applied",
+	"internal"
+)
+
+# Inner slots under `$internal` (#144). Parallel to
+# `.EXPECTED_INTERNAL_SLOTS_FETWFE` in `R/fetwfe_class.R`. The OLS-family
+# `$internal` omits `theta_hat` (bridge-selection-only, no analog here).
+# The first five sub-slots (`X_ints`, `y`, `X_final`, `y_final`,
+# `calc_ses`) are also duplicated at top level for backward compat per
+# the pure-additive strategy adopted in PR #154; `variance_components`
+# and `first_year` live only under `$internal`. Both top-level and
+# `$internal` are canonical and kept in sync (#180).
+.EXPECTED_INTERNAL_SLOTS_BETWFE <- c(
+	"X_ints",
+	"y",
+	"X_final",
+	"y_final",
+	"calc_ses",
+	"variance_components",
+	"first_year"
 )
 
 #' @title Validate a `betwfe`-classed object's contracts
@@ -122,32 +150,20 @@ print.summary.betwfe <- function(x, ...) {
 .validate_betwfe <- function(x) {
 	cls <- "betwfe"
 	.stop_if_missing_slots(x, .EXPECTED_SLOTS_BETWFE, cls)
+	.stop_if_missing_slots(
+		x$internal,
+		.EXPECTED_INTERNAL_SLOTS_BETWFE,
+		cls,
+		where = "internal"
+	)
 	.check_type_sanity(x, cls, has_alpha = TRUE, has_att_selected = TRUE)
 	.check_se_consistency(x, calc_ses_path = "calc_ses", cls)
 	.check_selection_consistency(x, cls)
 	.check_p_value_na(x, cls)
 	.check_catt_df_shape(x, cls)
+	.check_ci_band_width(x, cls)
 	.check_cohort_probs(x, cls)
 	.check_lambda_monotonicity(x, cls)
-	.assert_contract(
-		length(x$beta_hat) == x$p,
-		"C6 length(beta_hat) == p",
-		cls
-	)
-	.assert_contract(
-		length(x$y) == x$N * x$T,
-		"C6 length(y) == N * T",
-		cls
-	)
-	.assert_contract(
-		nrow(x$X_ints) == x$N * x$T,
-		"C6 nrow(X_ints) == N * T",
-		cls
-	)
-	.assert_contract(
-		is.logical(x$calc_ses) && length(x$calc_ses) == 1L,
-		"C8 calc_ses is length-1 logical",
-		cls
-	)
+	.check_c6_dims_toplevel(x, cls)
 	invisible(x)
 }

@@ -12,7 +12,7 @@
 
 <meta name="author" content="Gregory Faletto" />
 
-<meta name="date" content="2026-11-19" />
+<meta name="date" content="2026-12-10" />
 
 <title>Simulation Vignette for FETWFE: From Coefficients to True Treatment Effects</title>
 
@@ -342,121 +342,116 @@ code > span.er { color: #a61717; background-color: #e3d2d2; }
 <h1 class="title toc-ignore">Simulation Vignette for FETWFE: From
 Coefficients to True Treatment Effects</h1>
 <h4 class="author">Gregory Faletto</h4>
-<h4 class="date">2026-11-19</h4>
+<h4 class="date">2026-12-10</h4>
 
 
 <div id="TOC">
 <ul>
 <li><a href="#introduction" id="toc-introduction">Introduction</a></li>
-<li><a href="#simulation-workflow-using-piping" id="toc-simulation-workflow-using-piping">Simulation Workflow Using
-Piping</a>
+<li><a href="#basic-simulation-workflow" id="toc-basic-simulation-workflow">Basic simulation workflow</a>
 <ul>
-<li><a href="#step-1-generate-simulation-coefficients" id="toc-step-1-generate-simulation-coefficients">Step 1: Generate
-Simulation Coefficients</a></li>
-<li><a href="#step-2-simulate-panel-data" id="toc-step-2-simulate-panel-data">Step 2: Simulate Panel Data</a></li>
-<li><a href="#step-3-run-the-fetwfe-estimator-on-simulated-data" id="toc-step-3-run-the-fetwfe-estimator-on-simulated-data">Step 3: Run
-the FETWFE Estimator on Simulated Data</a></li>
-<li><a href="#step-4-extract-true-treatment-effects" id="toc-step-4-extract-true-treatment-effects">Step 4: Extract True
-Treatment Effects</a></li>
-<li><a href="#combining-the-workflow-in-one-pipeline" id="toc-combining-the-workflow-in-one-pipeline">Combining the Workflow
-in One Pipeline</a></li>
+<li><a href="#generate-simulation-coefficients" id="toc-generate-simulation-coefficients">Generate simulation
+coefficients</a></li>
+<li><a href="#simulate-panel-data" id="toc-simulate-panel-data">Simulate
+panel data</a></li>
+<li><a href="#run-the-fetwfe-estimator-on-simulated-data" id="toc-run-the-fetwfe-estimator-on-simulated-data">Run the FETWFE
+estimator on simulated data</a></li>
+<li><a href="#extract-true-treatment-effects" id="toc-extract-true-treatment-effects">Extract true treatment
+effects</a></li>
+<li><a href="#combining-the-workflow-in-one-pipeline" id="toc-combining-the-workflow-in-one-pipeline">Combining the workflow
+in one pipeline</a></li>
 </ul></li>
-<li><a href="#conclusion" id="toc-conclusion">Conclusion</a></li>
+<li><a href="#covariate-dependent-cohort-assignment" id="toc-covariate-dependent-cohort-assignment">Covariate-dependent
+cohort assignment</a>
+<ul>
+<li><a href="#multinomial-logit-dgp" id="toc-multinomial-logit-dgp">Multinomial logit DGP</a></li>
+<li><a href="#ordered-logit-dgp" id="toc-ordered-logit-dgp">Ordered
+logit DGP</a></li>
+<li><a href="#effect-of-assignment-strength" id="toc-effect-of-assignment-strength">Effect of assignment
+strength</a></li>
+<li><a href="#nonlinear-propensity-via-interactions" id="toc-nonlinear-propensity-via-interactions">Nonlinear propensity via
+interactions</a></li>
+<li><a href="#truth-derivation-under-non-marginal-dgps" id="toc-truth-derivation-under-non-marginal-dgps">Truth derivation under
+non-marginal DGPs</a></li>
+</ul></li>
+<li><a href="#targeted-sparsity-coefficients-for-high-dimensional-dgps" id="toc-targeted-sparsity-coefficients-for-high-dimensional-dgps">Targeted-sparsity
+coefficients for high-dimensional DGPs</a></li>
 </ul>
 </div>
 
 <div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="co"># Load necessary libraries</span></span>
-<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="fu">library</span>(dplyr)</span>
-<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a><span class="co">#&gt; Warning: package &#39;dplyr&#39; was built under R version 4.5.2</span></span>
-<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a><span class="co">#&gt; Attaching package: &#39;dplyr&#39;</span></span>
-<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="co">#&gt; The following objects are masked from &#39;package:stats&#39;:</span></span>
-<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a><span class="co">#&gt;     filter, lag</span></span>
-<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a><span class="co">#&gt; The following objects are masked from &#39;package:base&#39;:</span></span>
-<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a><span class="co">#&gt;     intersect, setdiff, setequal, union</span></span>
-<span id="cb1-12"><a href="#cb1-12" tabindex="-1"></a><span class="fu">library</span>(fetwfe)</span></code></pre></div>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="fu">library</span>(fetwfe)</span></code></pre></div>
 <div id="introduction" class="section level1">
 <h1>Introduction</h1>
-<p>This vignette demonstrates how to conduct simulation studies with the
-<code>{fetwfe}</code> package. In particular, we will:</p>
-<ul>
-<li><strong>Generate a vector of coefficients</strong> with
-<code>genCoefs()</code>. These coefficients produce unit‐and‐time
-specific responses that respect difference‐in‐differences assumptions
-(e.g., conditional parallel trends) and the sparsity assumptions behind
-FETWFE.</li>
-<li><strong>Simulate a panel data set</strong> with
-<code>simulateData()</code>.</li>
-<li><strong>Estimate treatment effects</strong> via the FETWFE estimator
-with <code>fetwfeWithSimulatedData()</code>.</li>
-<li><strong>Extract the true treatment effects</strong> using
-<code>getTes()</code>.</li>
-</ul>
-<p>The workflow here follows the simulation‐study design outlined in <a href="https://arxiv.org/abs/2312.05985">the paper</a>, so you may wish
-to skim its setup section for additional context.</p>
+<p>This vignette walks through how to run simulation studies with
+<code>{fetwfe}</code>. Using <code>genCoefs()</code>,
+<code>simulateData()</code>, <code>fetwfeWithSimulatedData()</code>, and
+<code>getTes()</code>, you can generate coefficient vectors that satisfy
+difference-in-differences assumptions (such as conditional parallel
+trends) and FETWFE’s sparsity structure, simulate panel data, fit the
+estimator, and compare your estimates against the known truth.</p>
+<p>The setup follows the simulation study design in <a href="https://arxiv.org/abs/2312.05985">Faletto (2025)</a>. You can skim
+Section 7 of the paper if you want more background on the
+data-generating process.</p>
 </div>
-<div id="simulation-workflow-using-piping" class="section level1">
-<h1>Simulation Workflow Using Piping</h1>
-<p>Below is a complete simulation pipeline, step by step.</p>
-<div id="step-1-generate-simulation-coefficients" class="section level2">
-<h2>Step 1: Generate Simulation Coefficients</h2>
-<p>The <code>genCoefs()</code> function returns an object of class
-<code>&quot;FETWFE_coefs&quot;</code>, containing both the coefficient vector and
-its simulation parameters. In this example we set:</p>
+<div id="basic-simulation-workflow" class="section level1">
+<h1>Basic simulation workflow</h1>
+<p>Let’s walk through a complete simulation pipeline piece by piece.</p>
+<div id="generate-simulation-coefficients" class="section level2">
+<h2>Generate simulation coefficients</h2>
+<p><code>genCoefs()</code> returns an object of class
+<code>&quot;FETWFE_coefs&quot;</code> containing the coefficient vector and its
+simulation settings. You can also pass <code>fusion_structure</code>
+(either <code>&quot;cohort&quot;</code>, the default, or
+<code>&quot;event_study&quot;</code>, mirroring <code>fetwfe()</code>) to control
+the basis in which the true treatment effects are sparse. See
+<code>vignette(&quot;fusion_structure_vignette&quot;, package = &quot;fetwfe&quot;)</code>
+for details on both structures.</p>
+<p>Here we’ll set:</p>
 <ul>
-<li><strong>R</strong> (number of treated cohorts) = 3<br />
-</li>
-<li><strong>T</strong> (number of time periods) = 6<br />
-</li>
-<li><strong>d</strong> (number of covariates) = 2<br />
-</li>
-<li><strong>density</strong> (sparsity level) = 0.1<br />
-</li>
-<li><strong>eff_size</strong> (effect‐size multiplier) = 2</li>
+<li><strong><code>G</code></strong> (number of treated cohorts) = 3</li>
+<li><strong><code>T</code></strong> (number of time periods) = 4</li>
+<li><strong><code>d</code></strong> (number of covariates) = 2</li>
+<li><strong><code>density</code></strong> (sparsity level) = 0.1</li>
+<li><strong><code>eff_size</code></strong> (effect size multiplier) =
+2</li>
 </ul>
 <div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="co"># Generate the coefficient object for simulation</span></span>
 <span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>sim_coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
-<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>  <span class="at">R         =</span> <span class="dv">3</span>, </span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>  <span class="at">G         =</span> <span class="dv">3</span>, </span>
 <span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>  <span class="at">T         =</span> <span class="dv">4</span>, </span>
 <span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>  <span class="at">d         =</span> <span class="dv">2</span>, </span>
 <span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>  <span class="at">density   =</span> <span class="fl">0.1</span>, </span>
 <span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>  <span class="at">eff_size  =</span> <span class="dv">2</span>, </span>
 <span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>  <span class="at">seed      =</span> <span class="dv">101</span></span>
 <span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>)</span></code></pre></div>
-<p>(Again, for more details on the meaning of these parameters, see the
-simulation study section of <a href="https://arxiv.org/abs/2312.05985">the paper</a>.)</p>
+<p>For more on what these parameters control, see Section 7 of <a href="https://arxiv.org/abs/2312.05985">Faletto (2025)</a>.</p>
 </div>
-<div id="step-2-simulate-panel-data" class="section level2">
-<h2>Step 2: Simulate Panel Data</h2>
-<p>Next, we simulate a panel data set using the generated coefficient
-object with the <code>simulateData()</code> function. With
-<code>simulateData()</code>, we generate:</p>
+<div id="simulate-panel-data" class="section level2">
+<h2>Simulate panel data</h2>
+<p>Next, we pass the coefficient object to <code>simulateData()</code>
+to generate a panel data set with:</p>
 <ul>
-<li><code>N</code> units, each assigned to one of the cohorts</li>
-<li>Time‐invariant covariates drawn from a specified distribution</li>
-<li>Outcomes at times 1 through T, using our simulated coefficients</li>
+<li><code>N</code> units, each assigned to a cohort</li>
+<li>Time-invariant covariates drawn from a chosen distribution</li>
+<li>Outcomes across periods 1 through <code>T</code>, generated from our
+simulated coefficients</li>
 </ul>
-<p>Here we choose:</p>
-<ul>
-<li><code>N</code> (number of units) as 60,</li>
-<li><code>sig_eps_sq</code> (observation-level noise variance) as
-1,</li>
-<li><code>sig_eps_c_sq</code> (unit-level noise variance) as 1, and</li>
-<li>use the default <code>&quot;gaussian&quot;</code> distribution for the
-covariates.</li>
-</ul>
+<p>Here we’ll use <code>N = 60</code> units, observation noise variance
+<code>sig_eps_sq = 1</code>, unit random-effect variance
+<code>sig_eps_c_sq = 1</code>, and the default <code>&quot;gaussian&quot;</code>
+covariate distribution:</p>
 <div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="co"># Simulate panel data based on the coefficients</span></span>
 <span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>sim_data <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
 <span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>  sim_coefs,</span>
 <span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>  <span class="at">N =</span> <span class="dv">60</span>,</span>
 <span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> <span class="dv">1</span>,</span>
 <span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> <span class="dv">1</span>,</span>
-<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>  <span class="at">distribution =</span> <span class="st">&quot;gaussian&quot;</span></span>
-<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a>  )</span></code></pre></div>
-<p>The dataframe is stored in <code>sim_data$pdata</code>, so we can
-take a quick look at the results:</p>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>  <span class="at">distribution =</span> <span class="st">&quot;gaussian&quot;</span>,</span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a>  <span class="at">seed =</span> <span class="dv">101</span></span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a>  )</span></code></pre></div>
+<p>The simulated panel data frame is stored in
+<code>sim_data$pdata</code>. Let’s take a quick look:</p>
 <div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">head</span>(sim_data<span class="sc">$</span>pdata)</span>
 <span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="co">#&gt;   time   unit treatment            y       cov1      cov2</span></span>
 <span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="co">#&gt; 1    1 unit01         0  0.001990395  0.4061679 0.1262211</span></span>
@@ -466,45 +461,49 @@ take a quick look at the results:</p>
 <span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="co">#&gt; 5    1 unit02         0  0.203581047 -0.5242428 0.8761651</span></span>
 <span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a><span class="co">#&gt; 6    2 unit02         0  0.213280262 -0.5242428 0.8761651</span></span></code></pre></div>
 </div>
-<div id="step-3-run-the-fetwfe-estimator-on-simulated-data" class="section level2">
-<h2>Step 3: Run the FETWFE Estimator on Simulated Data</h2>
-<p>We then run the estimator on the simulated data using
-<code>fetwfeWithSimulatedData()</code>. (We could get the same results
-by manually unpacking <code>sim_data</code> and passing the arguments
-appropriately to <code>fewtfe()</code>.
-<code>fetwfeWithSimulatedData()</code> is just a wrapper function that
-takes care of this for us.)</p>
+<div id="run-the-fetwfe-estimator-on-simulated-data" class="section level2">
+<h2>Run the FETWFE estimator on simulated data</h2>
+<p>Now we can fit the estimator with
+<code>fetwfeWithSimulatedData()</code>. (You’d get the exact same result
+by unpacking <code>sim_data</code> and passing its pieces to
+<code>fetwfe()</code>. <code>fetwfeWithSimulatedData()</code> is just a
+convenience wrapper that handles that wiring for you.)</p>
 <div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a>result <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(sim_data)</span></code></pre></div>
-<p>We can now extract the results from <code>result</code> in the same
-way that we can with the standard <code>fetwfe()</code> function.</p>
+<p>You can inspect <code>result</code> the same way you inspect an
+object returned by <code>fetwfe()</code>:</p>
 <div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a><span class="fu">summary</span>(result)</span>
 <span id="cb6-2"><a href="#cb6-2" tabindex="-1"></a><span class="co">#&gt; Summary of Fused Extended Two-Way Fixed Effects</span></span>
 <span id="cb6-3"><a href="#cb6-3" tabindex="-1"></a><span class="co">#&gt; ================================================</span></span>
 <span id="cb6-4"><a href="#cb6-4" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="co">#&gt; Overall ATT: 0.0862  (SE = 0.1501, p = 0.5659, 95% CI = [-0.2081, 0.3805])</span></span>
+<span id="cb6-5"><a href="#cb6-5" tabindex="-1"></a><span class="co">#&gt; Overall ATT: 0.0859  (SE = 0.1437, p = 0.5498, 95% CI = [-0.1957, 0.3676])</span></span>
 <span id="cb6-6"><a href="#cb6-6" tabindex="-1"></a><span class="co">#&gt; Selected: TRUE</span></span>
 <span id="cb6-7"><a href="#cb6-7" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a><span class="co">#&gt; CATT (preview):</span></span>
-<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a><span class="co">#&gt;  Cohort Estimated TE        SE ConfIntLow ConfIntHigh      P_value selected</span></span>
-<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a><span class="co">#&gt;       2    -1.513251 0.1972121 -1.8997792   -1.126722 1.677405e-14     TRUE</span></span>
-<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="co">#&gt;       3     1.014200 0.1264405  0.7663809    1.262019 1.047502e-15     TRUE</span></span>
-<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a><span class="co">#&gt;       4     0.000000 0.0000000  0.0000000    0.000000           NA    FALSE</span></span>
+<span id="cb6-8"><a href="#cb6-8" tabindex="-1"></a><span class="co">#&gt; CATT (preview) [simultaneous 95% CI]:</span></span>
+<span id="cb6-9"><a href="#cb6-9" tabindex="-1"></a><span class="co">#&gt;  cohort   estimate        se     ci_low    ci_high      p_value selected</span></span>
+<span id="cb6-10"><a href="#cb6-10" tabindex="-1"></a><span class="co">#&gt;       2 -1.4252442 0.1972001 -1.8662605 -0.9842278 9.845458e-13     TRUE</span></span>
+<span id="cb6-11"><a href="#cb6-11" tabindex="-1"></a><span class="co">#&gt;       3  0.9672529 0.1264333  0.6844988  1.2500071 3.996803e-14     TRUE</span></span>
+<span id="cb6-12"><a href="#cb6-12" tabindex="-1"></a><span class="co">#&gt;       4  0.0000000 0.0000000  0.0000000  0.0000000           NA    FALSE</span></span>
 <span id="cb6-13"><a href="#cb6-13" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb6-14"><a href="#cb6-14" tabindex="-1"></a><span class="co">#&gt; Model Details:</span></span>
-<span id="cb6-15"><a href="#cb6-15" tabindex="-1"></a><span class="co">#&gt;   Units (N)           : 60</span></span>
-<span id="cb6-16"><a href="#cb6-16" tabindex="-1"></a><span class="co">#&gt;   Time periods (T)    : 4</span></span>
-<span id="cb6-17"><a href="#cb6-17" tabindex="-1"></a><span class="co">#&gt;   Treated cohorts (R) : 3</span></span>
-<span id="cb6-18"><a href="#cb6-18" tabindex="-1"></a><span class="co">#&gt;   Covariates (d)      : 2</span></span>
-<span id="cb6-19"><a href="#cb6-19" tabindex="-1"></a><span class="co">#&gt;   Features (p)        : 38</span></span>
-<span id="cb6-20"><a href="#cb6-20" tabindex="-1"></a><span class="co">#&gt;   Selected size       : 6</span></span>
-<span id="cb6-21"><a href="#cb6-21" tabindex="-1"></a><span class="co">#&gt;   Lambda*             : 0.0301</span></span></code></pre></div>
+<span id="cb6-14"><a href="#cb6-14" tabindex="-1"></a><span class="co">#&gt; Event Study (preview) [simultaneous 95% CI]:</span></span>
+<span id="cb6-15"><a href="#cb6-15" tabindex="-1"></a><span class="co">#&gt;  event_time n_cohorts   estimate        se     ci_low   ci_high      p_value</span></span>
+<span id="cb6-16"><a href="#cb6-16" tabindex="-1"></a><span class="co">#&gt;           0         3  0.0000000 0.0000000  0.0000000  0.000000           NA</span></span>
+<span id="cb6-17"><a href="#cb6-17" tabindex="-1"></a><span class="co">#&gt;           1         2  0.5302396 0.4095273 -0.3832871  1.443766 3.459667e-01</span></span>
+<span id="cb6-18"><a href="#cb6-18" tabindex="-1"></a><span class="co">#&gt;           2         1 -2.1378663 0.2958002 -2.7977036 -1.478029 9.845458e-13</span></span>
+<span id="cb6-19"><a href="#cb6-19" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb6-20"><a href="#cb6-20" tabindex="-1"></a><span class="co">#&gt; Model Details:</span></span>
+<span id="cb6-21"><a href="#cb6-21" tabindex="-1"></a><span class="co">#&gt;   Units (N)           : 60</span></span>
+<span id="cb6-22"><a href="#cb6-22" tabindex="-1"></a><span class="co">#&gt;   Time periods (T)    : 4</span></span>
+<span id="cb6-23"><a href="#cb6-23" tabindex="-1"></a><span class="co">#&gt;   Treated cohorts (G) : 3</span></span>
+<span id="cb6-24"><a href="#cb6-24" tabindex="-1"></a><span class="co">#&gt;   Covariates (d)      : 2</span></span>
+<span id="cb6-25"><a href="#cb6-25" tabindex="-1"></a><span class="co">#&gt;   Features (p)        : 38</span></span>
+<span id="cb6-26"><a href="#cb6-26" tabindex="-1"></a><span class="co">#&gt;   Selected size       : 4</span></span>
+<span id="cb6-27"><a href="#cb6-27" tabindex="-1"></a><span class="co">#&gt;   Lambda*             : 0.0647</span></span></code></pre></div>
 </div>
-<div id="step-4-extract-true-treatment-effects" class="section level2">
-<h2>Step 4: Extract True Treatment Effects</h2>
-<p>To evaluate the estimated ATT, we can compute the true treatment
-effects using the original coefficient object. The <code>getTes()</code>
-function extracts both the overall average treatment effect and the
-cohort-specific effects.</p>
+<div id="extract-true-treatment-effects" class="section level2">
+<h2>Extract true treatment effects</h2>
+<p>To evaluate the estimate, call <code>getTes()</code> on the original
+coefficient object. It returns both the true overall ATT and the true
+cohort-specific effects:</p>
 <div class="sourceCode" id="cb7"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb7-1"><a href="#cb7-1" tabindex="-1"></a><span class="co"># Extract the true treatment effects</span></span>
 <span id="cb7-2"><a href="#cb7-2" tabindex="-1"></a>true_tes <span class="ot">&lt;-</span> <span class="fu">getTes</span>(sim_coefs)</span>
 <span id="cb7-3"><a href="#cb7-3" tabindex="-1"></a></span>
@@ -515,26 +514,26 @@ cohort-specific effects.</p>
 <span id="cb7-8"><a href="#cb7-8" tabindex="-1"></a><span class="co"># Print the cohort-specific treatment effects</span></span>
 <span id="cb7-9"><a href="#cb7-9" tabindex="-1"></a><span class="fu">print</span>(true_tes<span class="sc">$</span>actual_cohort_tes)</span>
 <span id="cb7-10"><a href="#cb7-10" tabindex="-1"></a><span class="co">#&gt; [1] -1.333333  1.000000  0.000000</span></span></code></pre></div>
-<p>We can use this to calculate metrics to evaluate our estimated
-treatment effect, like squared error:</p>
+<p>From there, it’s easy to compute evaluation metrics like squared
+error:</p>
 <div class="sourceCode" id="cb8"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb8-1"><a href="#cb8-1" tabindex="-1"></a>squared_error <span class="ot">&lt;-</span> (result<span class="sc">$</span>att_hat <span class="sc">-</span> true_tes<span class="sc">$</span>att_true)<span class="sc">^</span><span class="dv">2</span></span>
 <span id="cb8-2"><a href="#cb8-2" tabindex="-1"></a></span>
 <span id="cb8-3"><a href="#cb8-3" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Squared error of ATT estimate:&quot;</span>, squared_error, <span class="st">&quot;</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
-<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="co">#&gt; Squared error of ATT estimate: 0.03892912</span></span></code></pre></div>
+<span id="cb8-4"><a href="#cb8-4" tabindex="-1"></a><span class="co">#&gt; Squared error of ATT estimate: 0.03883114</span></span></code></pre></div>
 </div>
 <div id="combining-the-workflow-in-one-pipeline" class="section level2">
-<h2>Combining the Workflow in One Pipeline</h2>
-<p>You can also chain the simulation functions together with the pipe
-operator. The following code generates the coefficients, simulates the
-data, and runs the estimator all in one pipeline:</p>
-<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(<span class="at">R =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">4</span>, <span class="at">d =</span> <span class="dv">2</span>, <span class="at">density =</span> <span class="fl">0.1</span>, <span class="at">eff_size =</span> <span class="dv">2</span>, <span class="at">seed =</span> <span class="dv">2025</span>)</span>
+<h2>Combining the workflow in one pipeline</h2>
+<p>You can also chain these steps together with the base pipe
+<code>|&gt;</code>. Here we generate coefficients, simulate a panel, and
+fit FETWFE in one pipeline:</p>
+<div class="sourceCode" id="cb9"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb9-1"><a href="#cb9-1" tabindex="-1"></a>coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(<span class="at">G =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">4</span>, <span class="at">d =</span> <span class="dv">2</span>, <span class="at">density =</span> <span class="fl">0.1</span>, <span class="at">eff_size =</span> <span class="dv">2</span>, <span class="at">seed =</span> <span class="dv">2025</span>)</span>
 <span id="cb9-2"><a href="#cb9-2" tabindex="-1"></a></span>
 <span id="cb9-3"><a href="#cb9-3" tabindex="-1"></a>result_piped <span class="ot">&lt;-</span> coefs <span class="sc">|&gt;</span></span>
-<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  <span class="fu">simulateData</span>(<span class="at">N =</span> <span class="dv">60</span>, <span class="at">sig_eps_sq =</span> <span class="dv">1</span>, <span class="at">sig_eps_c_sq =</span> <span class="dv">1</span>) <span class="sc">|&gt;</span></span>
+<span id="cb9-4"><a href="#cb9-4" tabindex="-1"></a>  <span class="fu">simulateData</span>(<span class="at">N =</span> <span class="dv">60</span>, <span class="at">sig_eps_sq =</span> <span class="dv">1</span>, <span class="at">sig_eps_c_sq =</span> <span class="dv">1</span>, <span class="at">seed =</span> <span class="dv">2025</span>) <span class="sc">|&gt;</span></span>
 <span id="cb9-5"><a href="#cb9-5" tabindex="-1"></a>  <span class="fu">fetwfeWithSimulatedData</span>()</span>
 <span id="cb9-6"><a href="#cb9-6" tabindex="-1"></a></span>
 <span id="cb9-7"><a href="#cb9-7" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Estimated Overall ATT from piped workflow:&quot;</span>, result_piped<span class="sc">$</span>att_hat, <span class="st">&quot;</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
-<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a><span class="co">#&gt; Estimated Overall ATT from piped workflow: -0.7045089</span></span>
+<span id="cb9-8"><a href="#cb9-8" tabindex="-1"></a><span class="co">#&gt; Estimated Overall ATT from piped workflow: -0.7094837</span></span>
 <span id="cb9-9"><a href="#cb9-9" tabindex="-1"></a></span>
 <span id="cb9-10"><a href="#cb9-10" tabindex="-1"></a>true_tes_piped <span class="ot">&lt;-</span> coefs <span class="sc">|&gt;</span> <span class="fu">getTes</span>()</span>
 <span id="cb9-11"><a href="#cb9-11" tabindex="-1"></a></span>
@@ -546,17 +545,378 @@ data, and runs the estimator all in one pipeline:</p>
 <span id="cb9-17"><a href="#cb9-17" tabindex="-1"></a>squared_error_piped <span class="ot">=</span> (result_piped<span class="sc">$</span>att_hat <span class="sc">-</span> true_tes_piped<span class="sc">$</span>att_true)<span class="sc">^</span><span class="dv">2</span></span>
 <span id="cb9-18"><a href="#cb9-18" tabindex="-1"></a></span>
 <span id="cb9-19"><a href="#cb9-19" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Squared estimation error:&quot;</span>, squared_error_piped, <span class="st">&quot;</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
-<span id="cb9-20"><a href="#cb9-20" tabindex="-1"></a><span class="co">#&gt; Squared estimation error: 0.001432032</span></span></code></pre></div>
+<span id="cb9-20"><a href="#cb9-20" tabindex="-1"></a><span class="co">#&gt; Squared estimation error: 0.001833302</span></span></code></pre></div>
 </div>
 </div>
-<div id="conclusion" class="section level1">
-<h1>Conclusion</h1>
-<p>In this vignette, we walked through how to use the simulation
-functions in the <code>{fetwfe}</code> package to simulate data and run
-simulations similar to the ones in the simulation studies section of <a href="https://arxiv.org/abs/2312.05985">the FETWFE paper</a>.</p>
-<p>This pipeline streamlines simulation experiments so you can rapidly
-evaluate FETWFE’s performance under varying scenarios. For more details,
-consult the package documentation or reach out to the author.</p>
+<div id="covariate-dependent-cohort-assignment" class="section level1">
+<h1>Covariate-dependent cohort assignment</h1>
+<p>In the workflow above, cohort assignment is independent of the
+covariates. Each unit is assigned to one of the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">G + 1</annotation></semantics></math>
+cohorts with uniform probability
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mo>+</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">1/(G + 1)</annotation></semantics></math>,
+regardless of its covariate values. That’s the simplest
+<strong>data-generating process</strong> (DGP) for cohort assignment,
+but in practice cohort membership often depends on observable
+traits—firm size, industry, region, and so on.</p>
+<p>To simulate confounded assignment, <code>genCoefs()</code> supports
+three options for <code>assignment_type</code> along with a scaling
+parameter <code>assignment_strength</code>:</p>
+<ul>
+<li><strong><code>assignment_type = &quot;marginal&quot;</code>
+(default):</strong> uniform marginal assignment, independent of
+covariates.</li>
+<li><strong><code>assignment_type = &quot;multinomial&quot;</code>:</strong> a
+multinomial logit propensity-score model. Each unit’s cohort probability
+is
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>π</mi><mi>g</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>x</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mfrac><mrow><mi>exp</mi><mo>⁡</mo><mo stretchy="false" form="prefix">(</mo><msubsup><mi>γ</mi><mi>g</mi><mi>⊤</mi></msubsup><mi>x</mi><mo stretchy="false" form="postfix">)</mo></mrow><mrow><munderover><mo>∑</mo><mrow><msup><mi>g</mi><mo>′</mo></msup><mo>=</mo><mn>0</mn></mrow><mi>G</mi></munderover><mi>exp</mi><mo>⁡</mo><mo stretchy="false" form="prefix">(</mo><msubsup><mi>γ</mi><msup><mi>g</mi><mo>′</mo></msup><mi>⊤</mi></msubsup><mi>x</mi><mo stretchy="false" form="postfix">)</mo></mrow></mfrac><mo>,</mo><mspace width="1.0em"></mspace><mi>g</mi><mo>=</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo>,</mo><mi>…</mi><mo>,</mo><mi>G</mi><mo>,</mo></mrow><annotation encoding="application/x-tex">\pi_g(x) = \frac{\exp(\gamma_g^\top x)}{\sum_{g&#39; = 0}^{G} \exp(\gamma_{g&#39;}^\top x)}, \quad g = 0, 1, \ldots, G,</annotation></semantics></math>
+where
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>γ</mi><mn>0</mn></msub><mo>≡</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\gamma_0 \equiv 0</annotation></semantics></math>
+for the never-treated reference cohort and each
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>γ</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\gamma_g</annotation></semantics></math>
+is drawn from a Gaussian distribution scaled by
+<code>assignment_strength</code>.</li>
+<li><strong><code>assignment_type = &quot;ordered&quot;</code>:</strong> an
+ordered logit (proportional odds) model that uses the natural ordering
+of adoption times. The ordinal scale runs through the treated cohorts in
+adoption order, placing the never-treated cohort at the top: slot 1 is
+the earliest-adopting cohort 1, …, slot
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>G</mi><annotation encoding="application/x-tex">G</annotation></semantics></math>
+is the latest-adopting cohort
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>G</mi><annotation encoding="application/x-tex">G</annotation></semantics></math>,
+and slot
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">G + 1</annotation></semantics></math>
+is never-treated. Cumulative probabilities follow the standard McCullagh
+proportional-odds parameterization with subtraction,
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><msup><mi>W</mi><mo>′</mo></msup><mo>≤</mo><mi>g</mi><mo>∣</mo><mi>x</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mrow><mi mathvariant="normal">p</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">g</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>α</mi><mi>g</mi></msub><mo>−</mo><msup><mi>γ</mi><mi>⊤</mi></msup><mi>x</mi><mo stretchy="false" form="postfix">)</mo><mo>,</mo><mspace width="1.0em"></mspace><mi>g</mi><mo>=</mo><mn>1</mn><mo>,</mo><mi>…</mi><mo>,</mo><mi>G</mi><mo>,</mo></mrow><annotation encoding="application/x-tex">P(W&#39; \le g \mid x) = \mathrm{plogis}(\alpha_g - \gamma^\top x), \quad g = 1, \ldots, G,</annotation></semantics></math>
+using one shared
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math>
+vector and cutpoints
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>α</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\alpha_g</annotation></semantics></math>
+chosen so marginal cohort probabilities are close to uniform
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mo>+</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">1/(G + 1)</annotation></semantics></math>.
+As
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>γ</mi><mi>⊤</mi></msup><mi>x</mi></mrow><annotation encoding="application/x-tex">\gamma^\top x</annotation></semantics></math>
+increases, the modal cohort moves up the scale from cohort 1 through
+cohort
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>G</mi><annotation encoding="application/x-tex">G</annotation></semantics></math>
+toward never-treated. Low values of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>γ</mi><mi>⊤</mi></msup><mi>x</mi></mrow><annotation encoding="application/x-tex">\gamma^\top x</annotation></semantics></math>
+put more probability on early adopters, and high values put more
+probability on the never-treated group. So
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math>
+measures the propensity to be treated later (or not at all).</li>
+</ul>
+<p>Section 6 of Faletto (2025) names both multinomial logit and
+proportional odds as propensity-score models.</p>
+<div id="multinomial-logit-dgp" class="section level2">
+<h2>Multinomial logit DGP</h2>
+<p>Let’s generate a panel where cohort probabilities follow a
+multinomial logit model. The <code>assignment_strength</code> argument
+scales the logit coefficients. When
+<code>assignment_strength = 0</code>, the DGP reduces to uniform
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mo>+</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">1/(G + 1)</annotation></semantics></math>
+assignment regardless of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>X</mi><annotation encoding="application/x-tex">X</annotation></semantics></math>,
+and larger values create stronger dependence between covariates and
+cohorts:</p>
+<div class="sourceCode" id="cb10"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb10-1"><a href="#cb10-1" tabindex="-1"></a>sim_coefs_mn <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
+<span id="cb10-2"><a href="#cb10-2" tabindex="-1"></a>  <span class="at">G                   =</span> <span class="dv">3</span>,</span>
+<span id="cb10-3"><a href="#cb10-3" tabindex="-1"></a>  <span class="at">T                   =</span> <span class="dv">4</span>,</span>
+<span id="cb10-4"><a href="#cb10-4" tabindex="-1"></a>  <span class="at">d                   =</span> <span class="dv">2</span>,</span>
+<span id="cb10-5"><a href="#cb10-5" tabindex="-1"></a>  <span class="at">density             =</span> <span class="fl">0.1</span>,</span>
+<span id="cb10-6"><a href="#cb10-6" tabindex="-1"></a>  <span class="at">eff_size            =</span> <span class="dv">2</span>,</span>
+<span id="cb10-7"><a href="#cb10-7" tabindex="-1"></a>  <span class="at">assignment_type     =</span> <span class="st">&quot;multinomial&quot;</span>,</span>
+<span id="cb10-8"><a href="#cb10-8" tabindex="-1"></a>  <span class="at">assignment_strength =</span> <span class="fl">1.0</span>,</span>
+<span id="cb10-9"><a href="#cb10-9" tabindex="-1"></a>  <span class="at">seed                =</span> <span class="dv">101</span></span>
+<span id="cb10-10"><a href="#cb10-10" tabindex="-1"></a>)</span></code></pre></div>
+<p>The returned <code>FETWFE_coefs</code> object stores four assignment
+slots (<code>assignment_type</code>, <code>assignment_strength</code>,
+<code>assignment_interaction_strength</code>, and
+<code>assignment_coefs</code>), along with
+<code>fusion_structure</code>:</p>
+<div class="sourceCode" id="cb11"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb11-1"><a href="#cb11-1" tabindex="-1"></a>sim_coefs_mn<span class="sc">$</span>assignment_type</span>
+<span id="cb11-2"><a href="#cb11-2" tabindex="-1"></a><span class="co">#&gt; [1] &quot;multinomial&quot;</span></span>
+<span id="cb11-3"><a href="#cb11-3" tabindex="-1"></a>sim_coefs_mn<span class="sc">$</span>assignment_strength</span>
+<span id="cb11-4"><a href="#cb11-4" tabindex="-1"></a><span class="co">#&gt; [1] 1</span></span>
+<span id="cb11-5"><a href="#cb11-5" tabindex="-1"></a><span class="fu">str</span>(sim_coefs_mn<span class="sc">$</span>assignment_coefs)</span>
+<span id="cb11-6"><a href="#cb11-6" tabindex="-1"></a><span class="co">#&gt; List of 6</span></span>
+<span id="cb11-7"><a href="#cb11-7" tabindex="-1"></a><span class="co">#&gt;  $ type                : chr &quot;multinomial&quot;</span></span>
+<span id="cb11-8"><a href="#cb11-8" tabindex="-1"></a><span class="co">#&gt;  $ strength            : num 1</span></span>
+<span id="cb11-9"><a href="#cb11-9" tabindex="-1"></a><span class="co">#&gt;  $ coefs               : num [1:2, 1:3] 0.181 0.785 -1.353 1.983 1.238 ...</span></span>
+<span id="cb11-10"><a href="#cb11-10" tabindex="-1"></a><span class="co">#&gt;  $ interactions        : NULL</span></span>
+<span id="cb11-11"><a href="#cb11-11" tabindex="-1"></a><span class="co">#&gt;  $ delta               : NULL</span></span>
+<span id="cb11-12"><a href="#cb11-12" tabindex="-1"></a><span class="co">#&gt;  $ interaction_strength: NULL</span></span></code></pre></div>
+<p>Here <code>assignment_coefs$coefs</code> is the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>d</mi><mo>×</mo><mi>G</mi></mrow><annotation encoding="application/x-tex">d \times G</annotation></semantics></math>
+matrix of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>γ</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\gamma_g</annotation></semantics></math>
+vectors, where column
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>g</mi><annotation encoding="application/x-tex">g</annotation></semantics></math>
+holds the propensity coefficients for treated cohort
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>g</mi><annotation encoding="application/x-tex">g</annotation></semantics></math>.
+Let’s simulate a panel and inspect the resulting cohort shares:</p>
+<div class="sourceCode" id="cb12"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb12-1"><a href="#cb12-1" tabindex="-1"></a>sim_mn <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
+<span id="cb12-2"><a href="#cb12-2" tabindex="-1"></a>  sim_coefs_mn,</span>
+<span id="cb12-3"><a href="#cb12-3" tabindex="-1"></a>  <span class="at">N            =</span> <span class="dv">200</span>,</span>
+<span id="cb12-4"><a href="#cb12-4" tabindex="-1"></a>  <span class="at">sig_eps_sq   =</span> <span class="dv">1</span>,</span>
+<span id="cb12-5"><a href="#cb12-5" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> <span class="dv">1</span>,</span>
+<span id="cb12-6"><a href="#cb12-6" tabindex="-1"></a>  <span class="at">seed         =</span> <span class="dv">101</span></span>
+<span id="cb12-7"><a href="#cb12-7" tabindex="-1"></a>)</span>
+<span id="cb12-8"><a href="#cb12-8" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Empirical cohort proportions:</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
+<span id="cb12-9"><a href="#cb12-9" tabindex="-1"></a><span class="co">#&gt; Empirical cohort proportions:</span></span>
+<span id="cb12-10"><a href="#cb12-10" tabindex="-1"></a><span class="fu">print</span>(<span class="fu">round</span>(sim_mn<span class="sc">$</span>assignments <span class="sc">/</span> <span class="fu">sum</span>(sim_mn<span class="sc">$</span>assignments), <span class="dv">3</span>))</span>
+<span id="cb12-11"><a href="#cb12-11" tabindex="-1"></a><span class="co">#&gt; [1] 0.285 0.180 0.285 0.250</span></span></code></pre></div>
+<p>Fitting FETWFE works the exact same way as before:</p>
+<div class="sourceCode" id="cb13"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb13-1"><a href="#cb13-1" tabindex="-1"></a>fit_mn <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(sim_mn, <span class="at">verbose =</span> <span class="cn">FALSE</span>)</span>
+<span id="cb13-2"><a href="#cb13-2" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Estimated overall ATT:&quot;</span>, fit_mn<span class="sc">$</span>att_hat, <span class="st">&quot;</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
+<span id="cb13-3"><a href="#cb13-3" tabindex="-1"></a><span class="co">#&gt; Estimated overall ATT: 0.1821797</span></span></code></pre></div>
+</div>
+<div id="ordered-logit-dgp" class="section level2">
+<h2>Ordered logit DGP</h2>
+<p>The proportional-odds model uses a single shared
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math>
+vector and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>G</mi><annotation encoding="application/x-tex">G</annotation></semantics></math>
+cutpoints. It makes sense when cohorts follow a natural ordering—for
+example, when earlier adopters look more like later adopters than like
+never-treated units. As noted above, slots 1 through
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>G</mi><annotation encoding="application/x-tex">G</annotation></semantics></math>
+run from earliest to latest treated cohort, with slot
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>G</mi><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">G + 1</annotation></semantics></math>
+as never-treated. Larger values of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>γ</mi><mi>⊤</mi></msup><mi>x</mi></mrow><annotation encoding="application/x-tex">\gamma^\top x</annotation></semantics></math>
+shift units toward later adoption or no treatment.</p>
+<div class="sourceCode" id="cb14"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb14-1"><a href="#cb14-1" tabindex="-1"></a>sim_coefs_ord <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
+<span id="cb14-2"><a href="#cb14-2" tabindex="-1"></a>  <span class="at">G                   =</span> <span class="dv">3</span>,</span>
+<span id="cb14-3"><a href="#cb14-3" tabindex="-1"></a>  <span class="at">T                   =</span> <span class="dv">4</span>,</span>
+<span id="cb14-4"><a href="#cb14-4" tabindex="-1"></a>  <span class="at">d                   =</span> <span class="dv">2</span>,</span>
+<span id="cb14-5"><a href="#cb14-5" tabindex="-1"></a>  <span class="at">density             =</span> <span class="fl">0.1</span>,</span>
+<span id="cb14-6"><a href="#cb14-6" tabindex="-1"></a>  <span class="at">eff_size            =</span> <span class="dv">2</span>,</span>
+<span id="cb14-7"><a href="#cb14-7" tabindex="-1"></a>  <span class="at">assignment_type     =</span> <span class="st">&quot;ordered&quot;</span>,</span>
+<span id="cb14-8"><a href="#cb14-8" tabindex="-1"></a>  <span class="at">assignment_strength =</span> <span class="fl">1.0</span>,</span>
+<span id="cb14-9"><a href="#cb14-9" tabindex="-1"></a>  <span class="at">seed                =</span> <span class="dv">101</span></span>
+<span id="cb14-10"><a href="#cb14-10" tabindex="-1"></a>)</span></code></pre></div>
+<div class="sourceCode" id="cb15"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb15-1"><a href="#cb15-1" tabindex="-1"></a><span class="fu">str</span>(sim_coefs_ord<span class="sc">$</span>assignment_coefs)</span>
+<span id="cb15-2"><a href="#cb15-2" tabindex="-1"></a><span class="co">#&gt; List of 7</span></span>
+<span id="cb15-3"><a href="#cb15-3" tabindex="-1"></a><span class="co">#&gt;  $ type                : chr &quot;ordered&quot;</span></span>
+<span id="cb15-4"><a href="#cb15-4" tabindex="-1"></a><span class="co">#&gt;  $ strength            : num 1</span></span>
+<span id="cb15-5"><a href="#cb15-5" tabindex="-1"></a><span class="co">#&gt;  $ coefs               : num [1:2] 0.181 0.785</span></span>
+<span id="cb15-6"><a href="#cb15-6" tabindex="-1"></a><span class="co">#&gt;  $ cutpoints           : num [1:3] -1.2532 -0.00765 1.23988</span></span>
+<span id="cb15-7"><a href="#cb15-7" tabindex="-1"></a><span class="co">#&gt;  $ interactions        : NULL</span></span>
+<span id="cb15-8"><a href="#cb15-8" tabindex="-1"></a><span class="co">#&gt;  $ delta               : NULL</span></span>
+<span id="cb15-9"><a href="#cb15-9" tabindex="-1"></a><span class="co">#&gt;  $ interaction_strength: NULL</span></span></code></pre></div>
+<p>For the <code>&quot;ordered&quot;</code> DGP,
+<code>assignment_coefs$coefs</code> is the
+length-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+vector
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math>
+and <code>assignment_coefs$cutpoints</code> (present only for
+<code>&quot;ordered&quot;</code>) is the
+length-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>G</mi><annotation encoding="application/x-tex">G</annotation></semantics></math>
+vector of cutpoints
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>α</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\alpha_g</annotation></semantics></math>.
+The package chooses each
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>α</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\alpha_g</annotation></semantics></math>
+by solving
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>E</mi><mi>X</mi></msub><mo stretchy="false" form="prefix">[</mo><mrow><mi mathvariant="normal">p</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">g</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">s</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>α</mi><mi>g</mi></msub><mo>−</mo><msup><mi>γ</mi><mi>⊤</mi></msup><mi>X</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">]</mo><mo>=</mo><mi>g</mi><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mo>+</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">E_X[\mathrm{plogis}(\alpha_g - \gamma^\top X)] = g / (G + 1)</annotation></semantics></math>
+via root-finding. That ensures marginal cohort shares are close to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mo>+</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">1/(G + 1)</annotation></semantics></math>
+for any <code>assignment_strength</code>. So
+<code>assignment_strength</code> changes how strongly
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>X</mi><annotation encoding="application/x-tex">X</annotation></semantics></math>
+predicts
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>W</mi><annotation encoding="application/x-tex">W</annotation></semantics></math>
+without skewing the marginal cohort sizes.</p>
+<div class="sourceCode" id="cb16"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb16-1"><a href="#cb16-1" tabindex="-1"></a>sim_ord <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
+<span id="cb16-2"><a href="#cb16-2" tabindex="-1"></a>  sim_coefs_ord,</span>
+<span id="cb16-3"><a href="#cb16-3" tabindex="-1"></a>  <span class="at">N            =</span> <span class="dv">200</span>,</span>
+<span id="cb16-4"><a href="#cb16-4" tabindex="-1"></a>  <span class="at">sig_eps_sq   =</span> <span class="dv">1</span>,</span>
+<span id="cb16-5"><a href="#cb16-5" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> <span class="dv">1</span>,</span>
+<span id="cb16-6"><a href="#cb16-6" tabindex="-1"></a>  <span class="at">seed         =</span> <span class="dv">101</span></span>
+<span id="cb16-7"><a href="#cb16-7" tabindex="-1"></a>)</span>
+<span id="cb16-8"><a href="#cb16-8" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Empirical cohort proportions (ordered):</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
+<span id="cb16-9"><a href="#cb16-9" tabindex="-1"></a><span class="co">#&gt; Empirical cohort proportions (ordered):</span></span>
+<span id="cb16-10"><a href="#cb16-10" tabindex="-1"></a><span class="fu">print</span>(<span class="fu">round</span>(sim_ord<span class="sc">$</span>assignments <span class="sc">/</span> <span class="fu">sum</span>(sim_ord<span class="sc">$</span>assignments), <span class="dv">3</span>))</span>
+<span id="cb16-11"><a href="#cb16-11" tabindex="-1"></a><span class="co">#&gt; [1] 0.315 0.220 0.250 0.215</span></span></code></pre></div>
+</div>
+<div id="effect-of-assignment-strength" class="section level2">
+<h2>Effect of assignment strength</h2>
+<p>Here’s how the simulated cohort proportions change across three
+values of <code>assignment_strength</code> under the multinomial logit
+DGP:</p>
+<div class="sourceCode" id="cb17"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" tabindex="-1"></a><span class="cf">for</span> (s <span class="cf">in</span> <span class="fu">c</span>(<span class="fl">0.0</span>, <span class="fl">1.0</span>, <span class="fl">5.0</span>)) {</span>
+<span id="cb17-2"><a href="#cb17-2" tabindex="-1"></a>  coefs_s <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
+<span id="cb17-3"><a href="#cb17-3" tabindex="-1"></a>    <span class="at">G                   =</span> <span class="dv">3</span>,</span>
+<span id="cb17-4"><a href="#cb17-4" tabindex="-1"></a>    <span class="at">T                   =</span> <span class="dv">4</span>,</span>
+<span id="cb17-5"><a href="#cb17-5" tabindex="-1"></a>    <span class="at">d                   =</span> <span class="dv">2</span>,</span>
+<span id="cb17-6"><a href="#cb17-6" tabindex="-1"></a>    <span class="at">density             =</span> <span class="fl">0.1</span>,</span>
+<span id="cb17-7"><a href="#cb17-7" tabindex="-1"></a>    <span class="at">eff_size            =</span> <span class="dv">2</span>,</span>
+<span id="cb17-8"><a href="#cb17-8" tabindex="-1"></a>    <span class="at">assignment_type     =</span> <span class="st">&quot;multinomial&quot;</span>,</span>
+<span id="cb17-9"><a href="#cb17-9" tabindex="-1"></a>    <span class="at">assignment_strength =</span> s,</span>
+<span id="cb17-10"><a href="#cb17-10" tabindex="-1"></a>    <span class="at">seed                =</span> <span class="dv">101</span></span>
+<span id="cb17-11"><a href="#cb17-11" tabindex="-1"></a>  )</span>
+<span id="cb17-12"><a href="#cb17-12" tabindex="-1"></a>  sim_s <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
+<span id="cb17-13"><a href="#cb17-13" tabindex="-1"></a>    coefs_s,</span>
+<span id="cb17-14"><a href="#cb17-14" tabindex="-1"></a>    <span class="at">N            =</span> <span class="dv">200</span>,</span>
+<span id="cb17-15"><a href="#cb17-15" tabindex="-1"></a>    <span class="at">sig_eps_sq   =</span> <span class="dv">1</span>,</span>
+<span id="cb17-16"><a href="#cb17-16" tabindex="-1"></a>    <span class="at">sig_eps_c_sq =</span> <span class="dv">1</span>,</span>
+<span id="cb17-17"><a href="#cb17-17" tabindex="-1"></a>    <span class="at">seed         =</span> <span class="dv">101</span></span>
+<span id="cb17-18"><a href="#cb17-18" tabindex="-1"></a>  )</span>
+<span id="cb17-19"><a href="#cb17-19" tabindex="-1"></a>  <span class="fu">cat</span>(<span class="fu">sprintf</span>(</span>
+<span id="cb17-20"><a href="#cb17-20" tabindex="-1"></a>    <span class="st">&quot;strength = %.1f -&gt; proportions: %s</span><span class="sc">\n</span><span class="st">&quot;</span>,</span>
+<span id="cb17-21"><a href="#cb17-21" tabindex="-1"></a>    s,</span>
+<span id="cb17-22"><a href="#cb17-22" tabindex="-1"></a>    <span class="fu">paste</span>(</span>
+<span id="cb17-23"><a href="#cb17-23" tabindex="-1"></a>      <span class="fu">round</span>(sim_s<span class="sc">$</span>assignments <span class="sc">/</span> <span class="fu">sum</span>(sim_s<span class="sc">$</span>assignments), <span class="dv">3</span>),</span>
+<span id="cb17-24"><a href="#cb17-24" tabindex="-1"></a>      <span class="at">collapse =</span> <span class="st">&quot;, &quot;</span></span>
+<span id="cb17-25"><a href="#cb17-25" tabindex="-1"></a>    )</span>
+<span id="cb17-26"><a href="#cb17-26" tabindex="-1"></a>  ))</span>
+<span id="cb17-27"><a href="#cb17-27" tabindex="-1"></a>}</span>
+<span id="cb17-28"><a href="#cb17-28" tabindex="-1"></a><span class="co">#&gt; strength = 0.0 -&gt; proportions: 0.32, 0.235, 0.215, 0.23</span></span>
+<span id="cb17-29"><a href="#cb17-29" tabindex="-1"></a><span class="co">#&gt; strength = 1.0 -&gt; proportions: 0.285, 0.18, 0.285, 0.25</span></span>
+<span id="cb17-30"><a href="#cb17-30" tabindex="-1"></a><span class="co">#&gt; strength = 5.0 -&gt; proportions: 0.3, 0.04, 0.36, 0.3</span></span></code></pre></div>
+<p>At <code>assignment_strength = 0</code>, the cohort shares are close
+to the uniform
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>G</mi><mo>+</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>0.25</mn></mrow><annotation encoding="application/x-tex">1/(G + 1) = 0.25</annotation></semantics></math>.
+As strength grows, the covariates pull the cohort proportions away from
+uniform.</p>
+</div>
+<div id="nonlinear-propensity-via-interactions" class="section level2">
+<h2>Nonlinear propensity via interactions</h2>
+<p>Sometimes you want a nonlinear propensity model—for example, to
+stress-test estimators that assume a linear propensity score. The
+<code>assignment_interactions</code> argument adds multiplicative
+interaction terms to the propensity model while leaving the outcome
+model on the original covariates. Pass a list of integer pairs naming
+the columns of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>X</mi><annotation encoding="application/x-tex">X</annotation></semantics></math>
+whose product enters the propensity:</p>
+<div class="sourceCode" id="cb18"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb18-1"><a href="#cb18-1" tabindex="-1"></a>sim_coefs_int <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
+<span id="cb18-2"><a href="#cb18-2" tabindex="-1"></a>  <span class="at">G                               =</span> <span class="dv">3</span>,</span>
+<span id="cb18-3"><a href="#cb18-3" tabindex="-1"></a>  <span class="at">T                               =</span> <span class="dv">4</span>,</span>
+<span id="cb18-4"><a href="#cb18-4" tabindex="-1"></a>  <span class="at">d                               =</span> <span class="dv">2</span>,</span>
+<span id="cb18-5"><a href="#cb18-5" tabindex="-1"></a>  <span class="at">density                         =</span> <span class="fl">0.1</span>,</span>
+<span id="cb18-6"><a href="#cb18-6" tabindex="-1"></a>  <span class="at">eff_size                        =</span> <span class="dv">2</span>,</span>
+<span id="cb18-7"><a href="#cb18-7" tabindex="-1"></a>  <span class="at">assignment_type                 =</span> <span class="st">&quot;multinomial&quot;</span>,</span>
+<span id="cb18-8"><a href="#cb18-8" tabindex="-1"></a>  <span class="at">assignment_strength             =</span> <span class="fl">1.0</span>,</span>
+<span id="cb18-9"><a href="#cb18-9" tabindex="-1"></a>  <span class="at">assignment_interactions         =</span> <span class="fu">list</span>(<span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">2</span>)),</span>
+<span id="cb18-10"><a href="#cb18-10" tabindex="-1"></a>  <span class="at">assignment_interaction_strength =</span> <span class="fl">1.0</span>,</span>
+<span id="cb18-11"><a href="#cb18-11" tabindex="-1"></a>  <span class="at">seed                            =</span> <span class="dv">101</span></span>
+<span id="cb18-12"><a href="#cb18-12" tabindex="-1"></a>)</span>
+<span id="cb18-13"><a href="#cb18-13" tabindex="-1"></a><span class="fu">str</span>(sim_coefs_int<span class="sc">$</span>assignment_coefs<span class="sc">$</span>interactions)</span>
+<span id="cb18-14"><a href="#cb18-14" tabindex="-1"></a><span class="co">#&gt; List of 1</span></span>
+<span id="cb18-15"><a href="#cb18-15" tabindex="-1"></a><span class="co">#&gt;  $ : int [1:2] 1 2</span></span>
+<span id="cb18-16"><a href="#cb18-16" tabindex="-1"></a><span class="fu">str</span>(sim_coefs_int<span class="sc">$</span>assignment_coefs<span class="sc">$</span>delta)</span>
+<span id="cb18-17"><a href="#cb18-17" tabindex="-1"></a><span class="co">#&gt;  num [1, 1:3] 0.896 0.254 0.55</span></span></code></pre></div>
+<p>Self-interactions are allowed too and add quadratic terms
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>x</mi><mi>j</mi><mn>2</mn></msubsup><annotation encoding="application/x-tex">x_j^2</annotation></semantics></math>:</p>
+<div class="sourceCode" id="cb19"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb19-1"><a href="#cb19-1" tabindex="-1"></a>sim_coefs_quad <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
+<span id="cb19-2"><a href="#cb19-2" tabindex="-1"></a>  <span class="at">G                       =</span> <span class="dv">3</span>,</span>
+<span id="cb19-3"><a href="#cb19-3" tabindex="-1"></a>  <span class="at">T                       =</span> <span class="dv">4</span>,</span>
+<span id="cb19-4"><a href="#cb19-4" tabindex="-1"></a>  <span class="at">d                       =</span> <span class="dv">2</span>,</span>
+<span id="cb19-5"><a href="#cb19-5" tabindex="-1"></a>  <span class="at">density                 =</span> <span class="fl">0.1</span>,</span>
+<span id="cb19-6"><a href="#cb19-6" tabindex="-1"></a>  <span class="at">eff_size                =</span> <span class="dv">2</span>,</span>
+<span id="cb19-7"><a href="#cb19-7" tabindex="-1"></a>  <span class="at">assignment_type         =</span> <span class="st">&quot;multinomial&quot;</span>,</span>
+<span id="cb19-8"><a href="#cb19-8" tabindex="-1"></a>  <span class="at">assignment_interactions =</span> <span class="fu">list</span>(<span class="fu">c</span>(<span class="dv">1</span>, <span class="dv">1</span>)),</span>
+<span id="cb19-9"><a href="#cb19-9" tabindex="-1"></a>  <span class="at">seed                    =</span> <span class="dv">101</span></span>
+<span id="cb19-10"><a href="#cb19-10" tabindex="-1"></a>)</span></code></pre></div>
+<p>The interaction columns are built internally whenever the propensity
+model is evaluated, while the simulated <code>pdata</code> retains only
+the original
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>d</mi><annotation encoding="application/x-tex">d</annotation></semantics></math>
+covariate columns so the outcome design matrix is unchanged. Pairs are
+sorted to <code>c(min, max)</code> and duplicates are removed
+automatically.</p>
+</div>
+<div id="truth-derivation-under-non-marginal-dgps" class="section level2">
+<h2>Truth derivation under non-marginal DGPs</h2>
+<p>Under the default marginal DGP, the true overall ATT is simply the
+equal-weighted average of the cohort-specific effects:
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>τ</mi><mrow><mi mathvariant="normal">A</mi><mi mathvariant="normal">T</mi><mi mathvariant="normal">T</mi></mrow></msub><mo>=</mo><mfrac><mn>1</mn><mi>G</mi></mfrac><munderover><mo>∑</mo><mrow><mi>g</mi><mo>=</mo><mn>1</mn></mrow><mi>G</mi></munderover><msub><mi>τ</mi><mrow><mi mathvariant="normal">A</mi><mi mathvariant="normal">T</mi><mi mathvariant="normal">T</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mi>g</mi><mo stretchy="false" form="postfix">)</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">\tau_\mathrm{ATT} = \frac{1}{G} \sum_{g = 1}^{G} \tau_\mathrm{ATT}(g).</annotation></semantics></math></p>
+<p>Under covariate-dependent DGPs, that average has to use cohort-share
+weights instead, matching the population weighted ATT estimand in
+Section 4.2 of Faletto (2025). When <code>genCoefs()</code> uses a
+non-marginal <code>assignment_type</code>, <code>getTes()</code>
+computes this propensity-weighted aggregation automatically:</p>
+<div class="sourceCode" id="cb20"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb20-1"><a href="#cb20-1" tabindex="-1"></a>te_mn <span class="ot">&lt;-</span> <span class="fu">getTes</span>(sim_coefs_mn)</span>
+<span id="cb20-2"><a href="#cb20-2" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Multinomial-DGP cohort weights:</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
+<span id="cb20-3"><a href="#cb20-3" tabindex="-1"></a><span class="co">#&gt; Multinomial-DGP cohort weights:</span></span>
+<span id="cb20-4"><a href="#cb20-4" tabindex="-1"></a><span class="fu">print</span>(<span class="fu">round</span>(te_mn<span class="sc">$</span>cohort_weights, <span class="dv">3</span>))</span>
+<span id="cb20-5"><a href="#cb20-5" tabindex="-1"></a><span class="co">#&gt; [1] 0.219 0.426 0.355</span></span>
+<span id="cb20-6"><a href="#cb20-6" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;Propensity-weighted overall ATT:&quot;</span>, <span class="fu">round</span>(te_mn<span class="sc">$</span>att_true, <span class="dv">4</span>), <span class="st">&quot;</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
+<span id="cb20-7"><a href="#cb20-7" tabindex="-1"></a><span class="co">#&gt; Propensity-weighted overall ATT: 0.1343</span></span>
+<span id="cb20-8"><a href="#cb20-8" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">&quot;(Uniform-weighted ATT for comparison:&quot;</span>,</span>
+<span id="cb20-9"><a href="#cb20-9" tabindex="-1"></a>    <span class="fu">round</span>(<span class="fu">mean</span>(te_mn<span class="sc">$</span>actual_cohort_tes), <span class="dv">4</span>), <span class="st">&quot;)</span><span class="sc">\n</span><span class="st">&quot;</span>)</span>
+<span id="cb20-10"><a href="#cb20-10" tabindex="-1"></a><span class="co">#&gt; (Uniform-weighted ATT for comparison: -0.1111 )</span></span></code></pre></div>
+<p>The <code>cohort_weights</code> slot equals
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mi>G</mi></mrow><annotation encoding="application/x-tex">1/G</annotation></semantics></math>
+under the marginal DGP. Under the multinomial or ordered DGPs, it equals
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo stretchy="false" form="prefix">[</mo><msub><mi>π</mi><mi>g</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>X</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">]</mo><mi>/</mi><msub><mo>∑</mo><mrow><msup><mi>g</mi><mo>′</mo></msup><mrow><mspace width="0.333em"></mspace><mtext mathvariant="normal"> treated</mtext></mrow></mrow></msub><mi>E</mi><mo stretchy="false" form="prefix">[</mo><msub><mi>π</mi><msup><mi>g</mi><mo>′</mo></msup></msub><mo stretchy="false" form="prefix">(</mo><mi>X</mi><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">E[\pi_g(X)] / \sum_{g&#39; \text{ treated}} E[\pi_{g&#39;}(X)]</annotation></semantics></math>,
+estimated by Monte Carlo integration over the covariate
+distribution.</p>
+<p>The cohort-specific effects in <code>actual_cohort_tes</code> don’t
+change across assignment DGPs, because they depend only on the
+coefficient vector
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>β</mi><annotation encoding="application/x-tex">\beta</annotation></semantics></math>
+and not on how units are assigned to cohorts.</p>
+</div>
+</div>
+<div id="targeted-sparsity-coefficients-for-high-dimensional-dgps" class="section level1">
+<h1>Targeted-sparsity coefficients for high-dimensional DGPs</h1>
+<p>The <code>density</code> argument spreads nonzero coefficients
+uniformly across all coefficient coordinates. That works fine in
+low-dimensional designs. But in a <strong>high-dimensional</strong>
+panel
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>)
+with many covariates or few periods, the treatment-effect coordinates
+make up a tiny slice of the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
+entries. A random draw controlled by <code>density</code> will rarely
+put nonzero signal on those treatment-effect entries, leaving the true
+overall ATT at or near zero—which makes the DGP degenerate for studying
+treatment-effect inference.</p>
+<p>To avoid that, <code>genCoefs()</code> offers a <strong>targeted
+sparsity</strong> mode through two mutually exclusive arguments,
+<code>n_signal_cohorts</code> and <code>treat_base_levels</code>.
+Instead of drawing nonzero entries at random, it builds the coefficient
+vector deterministically by placing signal directly on a few cohorts’
+fused base levels and setting every other coordinate to zero. That
+guarantees a sparse, heterogeneous truth with positive cohort-weight
+(propensity-score) variance
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>2</mn></msub><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">V_2 &gt; 0</annotation></semantics></math>.
+With <code>n_signal_cohorts</code>, the true overall ATT is also
+guaranteed to be nonzero (a hand-specified
+<code>treat_base_levels</code> vector with mixed signs could still
+cancel to zero).</p>
+<p><code>n_signal_cohorts = k</code> is the quick option. Cohort 1 gets
+a base level of 0, and cohorts <code>2..(k + 1)</code> get the fused
+base levels <code>eff_size * (1, 2, ..., k)</code>, giving
+<code>k</code> nonzero coordinates:</p>
+<div class="sourceCode" id="cb21"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb21-1"><a href="#cb21-1" tabindex="-1"></a><span class="co"># A high-dimensional design (d = 12 covariates) with a controlled, sparse,</span></span>
+<span id="cb21-2"><a href="#cb21-2" tabindex="-1"></a><span class="co"># heterogeneous truth -- signal on 2 cohorts&#39; fused base levels:</span></span>
+<span id="cb21-3"><a href="#cb21-3" tabindex="-1"></a>hd_coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(</span>
+<span id="cb21-4"><a href="#cb21-4" tabindex="-1"></a>  <span class="at">G =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">5</span>, <span class="at">d =</span> <span class="dv">12</span>,</span>
+<span id="cb21-5"><a href="#cb21-5" tabindex="-1"></a>  <span class="at">density =</span> <span class="fl">0.2</span>, <span class="co"># ignored in targeted-sparsity mode, but still required</span></span>
+<span id="cb21-6"><a href="#cb21-6" tabindex="-1"></a>  <span class="at">eff_size =</span> <span class="dv">2</span>,</span>
+<span id="cb21-7"><a href="#cb21-7" tabindex="-1"></a>  <span class="at">n_signal_cohorts =</span> <span class="dv">2</span>,</span>
+<span id="cb21-8"><a href="#cb21-8" tabindex="-1"></a>  <span class="at">seed =</span> <span class="dv">2</span></span>
+<span id="cb21-9"><a href="#cb21-9" tabindex="-1"></a>)</span>
+<span id="cb21-10"><a href="#cb21-10" tabindex="-1"></a>te <span class="ot">&lt;-</span> <span class="fu">getTes</span>(hd_coefs)</span>
+<span id="cb21-11"><a href="#cb21-11" tabindex="-1"></a><span class="co"># A guaranteed non-zero, heterogeneous truth (which a density-based draw at this</span></span>
+<span id="cb21-12"><a href="#cb21-12" tabindex="-1"></a><span class="co"># dimension almost never produces):</span></span>
+<span id="cb21-13"><a href="#cb21-13" tabindex="-1"></a><span class="fu">c</span>(<span class="at">overall_ATT =</span> te<span class="sc">$</span>att_true)</span>
+<span id="cb21-14"><a href="#cb21-14" tabindex="-1"></a><span class="co">#&gt; overall_ATT </span></span>
+<span id="cb21-15"><a href="#cb21-15" tabindex="-1"></a><span class="co">#&gt;    2.666667</span></span>
+<span id="cb21-16"><a href="#cb21-16" tabindex="-1"></a>te<span class="sc">$</span>actual_cohort_tes <span class="co"># per-cohort: baseline 0, then two distinct effects</span></span>
+<span id="cb21-17"><a href="#cb21-17" tabindex="-1"></a><span class="co">#&gt; [1] 0 2 6</span></span></code></pre></div>
+<p>If you want full control, pass <code>treat_base_levels</code> as a
+length-<code>G</code> vector of fused base levels for each cohort. Keep
+in mind that you’re passing fused base levels instead of the per-cohort
+ATTs directly. Under <code>fusion_structure = &quot;cohort&quot;</code>, a vector
+<code>(b_1, ..., b_G)</code> produces cumulative cohort ATTs
+<code>cumsum(b)</code>. For example, <code>c(0, m, 0)</code> yields
+cohort ATTs <code>(0, m, m)</code>. See <code>?genCoefs</code> for all
+options.</p>
 </div>
 
 

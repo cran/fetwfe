@@ -57,16 +57,45 @@ test_that(".collapse_design_for_twfe_covs returns expected shape (#81)", {
 		X_gls = X_gls,
 		N = N,
 		T = T,
-		R = R,
+		G = R,
 		d = d,
 		num_treats = num_treats,
 		first_inds = first_inds
 	)
 
-	expect_named(out, c("X_collapsed", "p_short"))
+	expect_named(out, c("X_collapsed", "p_short", "treat_inds"))
 	expect_equal(out$p_short, R + T - 1 + d + R)
 	expect_equal(ncol(out$X_collapsed), out$p_short)
 	expect_equal(nrow(out$X_collapsed), N * T)
+	# treat_inds is the trailing R (= G) treatment columns -- the single source
+	# of truth for the collapsed-design layout consumed by the core (#337).
+	expect_equal(out$treat_inds, (R + T - 1 + d + 1):out$p_short)
+	expect_equal(length(out$treat_inds), R)
+
+	# #339 regression: the collapse must sum the genuine treatment columns
+	# (getTreatInds()), NOT an off-by-one range. Each treatment column is summed
+	# into exactly one cohort, so the collapsed treatment block totals the sum of
+	# all getTreatInds() columns of X_gls -- a total that shifts if the
+	# pre-collapse extraction drifts by even one column (the previous inline
+	# formula started one column too low, pulling in a covariate-interaction
+	# column and dropping the last treatment column).
+	gti <- fetwfe:::getTreatInds(G = R, T = T, d = d, num_treats = num_treats)
+	expect_equal(
+		sum(out$X_collapsed[, out$treat_inds]),
+		sum(X_gls[, gti])
+	)
+
+	# #343: a grand-total check cannot catch a CROSS-COHORT permutation (columns
+	# summed into the wrong cohort give the same overall total). Pin each
+	# collapsed treatment column to the sum of exactly its cohort's getTreatInds()
+	# columns -- mirroring the collapse's own per-cohort loop.
+	for (g in 1:R) {
+		inds_g <- fetwfe:::.cohort_block_inds(g, R, first_inds, num_treats)
+		expect_equal(
+			out$X_collapsed[, out$treat_inds[g]],
+			rowSums(X_gls[, gti[inds_g], drop = FALSE])
+		)
+	}
 })
 
 # ------------------------------------------------------------------------------
@@ -88,11 +117,9 @@ test_that(".append_ridge_rows is a no-op when add_ridge = FALSE (#81)", {
 		is_fetwfe = FALSE,
 		first_inds = 1L, # unused
 		T = T,
-		R = 1L,
+		G = 1L,
 		d = 0L,
 		num_treats = 1L,
-		sig_eps_sq = 1.0,
-		sig_eps_c_sq = 0.5,
 		N = N
 	)
 
@@ -113,7 +140,7 @@ test_that(".compute_cohort_probs returns expected shape and values (#81)", {
 		in_sample_counts = in_sample_counts,
 		indep_counts = NA,
 		N = 100L,
-		R = 2L,
+		G = 2L,
 		indep_count_data_available = FALSE
 	)
 

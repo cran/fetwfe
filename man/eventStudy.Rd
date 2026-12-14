@@ -4,29 +4,79 @@
 \alias{eventStudy}
 \title{Compute pooled event-time treatment-effect estimates}
 \usage{
-eventStudy(x, alpha = NULL)
+eventStudy(x, alpha = NULL, ci_type = NULL)
 }
 \arguments{
-\item{x}{A fitted object of class \code{"fetwfe"}, \code{"etwfe"}, or \code{"betwfe"}.}
+\item{x}{A fitted object of class \code{"fetwfe"}, \code{"fetwfe_etwfe"}, or \code{"betwfe"}.}
 
 \item{alpha}{(Optional) Significance level for confidence intervals.
 Defaults to \code{x$alpha} (the alpha used at fit time).}
+
+\item{ci_type}{(Optional) Character; one of \code{"simultaneous"} or
+\code{"pointwise"}, or \code{NULL} (default). Controls whether the returned
+\code{ci_low} / \code{ci_high} are the event-study-family simultaneous (family-wise,
+uniform) band or the per-event-time pointwise Wald intervals. \code{NULL}
+inherits the fit's stored \code{ci_type} (so a fit made with the default
+\code{ci_type = "simultaneous"} yields simultaneous event-study bands, which
+\code{print} / \code{summary} / \code{plot} then display). The
+\code{se} column is the same under both settings; the interval bounds, their
+critical-value multiplier, and the \code{p_value} differ (under
+\code{"simultaneous"} the \code{p_value} is the multiplicity-adjusted dual of
+the band, under \code{"pointwise"} the per-effect Wald p-value; #200).
+
+\strong{High-dimensional (\code{p >= NT}):} the \code{"simultaneous"} band here is the
+analytic post-selection band on the selected support (or \code{NA} bounds on a
+\code{gls = FALSE} fit), \emph{not} the uniformly-valid desparsified band. For the
+valid high-dimensional event-study band call \code{\link[=simultaneousCIs]{simultaneousCIs()}} with
+\code{family = "event_study"}, \code{method = "bootstrap"} (a desparsified
+multiplier bootstrap validated near-nominally in simulation; shown in a
+revision of Faletto (2025) in preparation, see
+\code{vignette("inference_vignette")}).
+Such a call \strong{emits a warning}; see Details.}
 }
 \value{
 A data frame with class \code{c("eventStudy", "data.frame")} and
 columns:
 \describe{
-\item{event_time}{Integer; event time \code{e = t - r}, ranging from 0
-to \code{T - 2}.}
+\item{event_time}{Integer; event time \code{e = t - g}, the number of
+periods since the cohort's first treated period, for each \code{e} from 0
+to \code{T - 2} that at least one cohort reaches, so the frame can have
+fewer than \code{T - 1} rows.}
 \item{n_cohorts}{Integer; number of cohorts contributing to the
 pooled estimate at event time \code{e}.}
 \item{estimate}{Numeric; the pooled event-time ATT estimate.}
 \item{se}{Numeric; combined standard error.}
-\item{ci_low}{Numeric; lower bound of the (1 - alpha) Wald CI.}
-\item{ci_high}{Numeric; upper bound of the (1 - alpha) Wald CI.}
-\item{p_value}{Numeric; two-sided Wald p-value
-(\verb{2 * pnorm(-|estimate / se|)}), \code{NA} when \code{se} is \code{0} or \code{NA}.}
+\item{ci_low, ci_high}{Numeric; lower and upper \code{1 - alpha}
+confidence-interval bounds following \code{ci_type} (defaulting to the
+fit's \code{ci_type}): the event-study-family simultaneous (family-wise)
+band under \code{"simultaneous"} (the default), or pointwise
+\code{1 - alpha} Wald bounds under \code{"pointwise"} (or when band construction
+degrades; see \code{attr(., "band_applied")} below). \code{NA} when \code{se} is \code{NA},
+and \verb{(estimate, estimate)} when \code{se} is \code{0}.}
+\item{p_value}{Numeric; follows \code{ci_type} (defaulting to the fit's
+\code{ci_type}). Under \code{"pointwise"} (or when band construction degrades),
+the two-sided Wald p-value (\verb{2 * pnorm(-|estimate / se|)}); under
+\code{"simultaneous"} (the default), the multiplicity-adjusted
+(family-wise) p-value matching the simultaneous band (#200). \code{NA}
+when \code{se} is \code{0} or \code{NA}.}
 }
+The returned frame also carries the logical attribute
+\code{attr(., "band_applied")} (#460), \code{TRUE} when its \code{ci_low} / \code{ci_high} ARE
+the event-study-family simultaneous band and \code{FALSE} when they are the
+pointwise Wald bounds --- because the fit or the call asked for pointwise
+intervals, because standard errors were unavailable on the selected
+support, or because the band construction degraded. It is not the same
+question as the fit's \code{ci_type}, which records what was requested, nor as
+the fit's \code{catt_band_applied} slot, which answers it for the cohort family:
+the two families are built from different contrast matrices and fail
+independently, so one can be applied while the other is not. \strong{It is an
+attribute rather than a slot because no slot could hold it.} This band is
+recomputed per call with that call's arguments, so one fit answers
+differently for different calls: on a fit carrying
+\code{catt_band_applied = TRUE}, \code{attr(eventStudy(fit), "band_applied")} is
+\code{TRUE} while \code{attr(eventStudy(fit, ci_type = "pointwise"), "band_applied")}
+is \code{FALSE}. Like the slot, it records only that the band was applied: \code{TRUE} does not imply the
+bounds are wider than the pointwise ones.
 Only post-treatment event times (\code{e >= 0}) are included; pre-treatment
 placebo periods would require an extended regression specification and
 are out of scope for this initial release.
@@ -35,10 +85,12 @@ are out of scope for this initial release.
 For a fitted object from \code{fetwfe()}, \code{etwfe()}, or \code{betwfe()}, computes the
 pooled event-time treatment-effect estimates \code{tau_E(e)}, defined as
 cohort-weighted averages of the cell-level treatment-effect estimates at
-each post-treatment event time \code{e = t - r} (where \code{t} is calendar time and
-\code{r} is the cohort's first-treated calendar time). Weights are
-sample-cohort-size weights (matching \code{did::aggte(type = "dynamic")}
-convention).
+each post-treatment event time \code{e = t - g}, the number of periods since the
+cohort's first treated period (\code{t} and \code{g} are periods, counted along the
+sorted values of the time variable, so \code{e} counts periods whatever the
+time coding). Weights are cohort-size weights: the sample's cohort shares,
+as in \code{did::aggte(type = "dynamic")}, or the shares in \code{indep_counts} when
+the fit was given them.
 
 Standard errors combine two terms, mirroring the package's existing
 overall-ATT SE machinery: \code{var_1(e)} from regression-coefficient noise
@@ -47,15 +99,63 @@ SEs, or the cluster-robust sandwich under \code{se_type = "cluster"}), and
 \code{var_2(e)} from cohort-probability noise (analog of the existing
 \code{getSecondVarTermOLS} / \code{getSecondVarTermDataApp} machinery, with the
 multinomial Jacobian restricted to cohorts valid at event time \code{e}).
-Combined as \code{sqrt(var_1 + var_2)} when \code{indep_counts} was supplied to the
-fit (asymptotically exact), else the conservative Cauchy-Schwarz bound
-\verb{sqrt(var_1 + var_2 + 2 sqrt(var_1 * var_2))}.
+Combined as \code{sqrt(var_1 + var_2)} by default (asymptotically exact
+when cohort probabilities are estimated by the package's default sample
+proportions or another outcome-free influence-function propensity
+estimator; shown in a revision of Faletto (2025) in preparation, see
+\code{vignette("inference_vignette")}); the conservative Cauchy-Schwarz bound
+\verb{sqrt(var_1 + var_2 + 2 sqrt(var_1 * var_2))} is available via
+\code{se_type = "conservative"} (the conservative variance that arXiv v4 of
+Faletto 2025 proves for cohort weights estimated on the same data,
+Theorems 6.4(c) and C.1(h)). When \code{indep_counts} was supplied at fit time, the tight
+formula applies regardless of \code{se_type} (two-sample regime, Theorem 6.4(b)).
+}
+\details{
+\strong{High-dimensional (\code{p >= NT}) bands warn.} When the returned
+\code{"simultaneous"} bounds are the \code{p >= NT} post-selection fallback rather than
+a uniformly-valid band -- which is every high-dimensional fit that reaches
+the band at all, since this accessor always takes the analytic route -- the
+call emits a warning naming the remedy (#433). A high-dimensional fit under
+\code{ci_type = "pointwise"}, or one whose standard errors are unavailable, never
+builds a simultaneous band and so does not warn. A #308 coverage study
+measures the fallback band at roughly
+0.09 against 0.95 nominal, even when the selected support is low-dimensional.
+The remedy is \code{\link[=simultaneousCIs]{simultaneousCIs()}} with \code{family = "event_study"} and
+\code{method = "bootstrap"} on a \code{fetwfe()} fit; no valid high-dimensional band
+exists for the other estimators.
+
+The warning is the same classed condition \code{\link[=simultaneousCIs]{simultaneousCIs()}} signals,
+\code{"fetwfe_highdim_postselection_band"}, so it can be caught or muffled
+precisely:
+
+\preformatted{
+withCallingHandlers(
+  eventStudy(fit),
+  fetwfe_highdim_postselection_band = function(w) invokeRestart("muffleWarning")
+)
+}
+
+\code{print()}, \code{summary()}, and \code{plot()} call this function internally and muffle
+that condition, so they do not repeat it on every render; \code{print()} and
+\code{summary()} render a two-line caveat under their CATT preview instead, and
+\code{plot()} renders none.
+
+\strong{Numerical-integration tolerance warnings.} Under \code{ci_type = "simultaneous"},
+if any checked \code{mvtnorm} integration for the event-study band still misses
+tolerance (see "Numerical integration" in \code{\link[=simultaneousCIs]{simultaneousCIs()}}),
+\code{eventStudy()} signals a classed \code{"fetwfe_mvtnorm_tolerance"} warning. That
+warning becomes an error under \code{options(warn = 2)} and is \strong{not} muffled by
+\code{print()}, \code{summary()}, or \code{plot()}.
 }
 \examples{
 \dontrun{
-  coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
-  dat <- simulateData(coefs, N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+  coefs <- genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+  dat <- simulateData(coefs, N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
   res <- fetwfeWithSimulatedData(dat)
   eventStudy(res)
 }
+}
+\seealso{
+\code{\link[=cohortStudy]{cohortStudy()}} for the parallel per-cohort accessor;
+\code{\link[=cohortTimeATTs]{cohortTimeATTs()}} for the fully disaggregated per-(cohort, time) accessor.
 }

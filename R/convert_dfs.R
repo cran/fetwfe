@@ -4,7 +4,7 @@
 #' formatted for `did::att_gt()` (Callaway and Sant'Anna 2021) so that it can be
 #' passed directly to `fetwfe()` or `etwfe()` from the `fetwfe` package. In
 #' particular, it
-#'   * creates an *absorbing‑state* treatment dummy that equals 1 from the
+#'   * creates an *absorbing-state* treatment dummy that equals 1 from the
 #'     first treated period onward* and 0 otherwise,
 #'   * (optionally) drops units that are already treated in the very first
 #'     period of the sample (because `fetwfe()` removes them internally), and
@@ -13,15 +13,16 @@
 #'
 #' @param data A `data.frame` in **long** format containing at least the four
 #'   columns used by `did::att_gt()`: outcome `yname`, time `tname`, unit id
-#'   `idname`, and the first‑treatment period `gname` (which is 0 for the
-#'   never‑treated group).
+#'   `idname`, and the first-treatment period `gname` (which is 0 for the
+#'   never-treated group).
 #' @param yname  Character scalar. Name of the outcome column.
 #' @param tname  Character scalar. Name of the time variable (numeric or
 #'   integer). This becomes `time_var` in the returned dataframe.
 #' @param idname Character scalar. Name of the unit identifier. Converted to
 #'   character and returned as `unit_var`.
 #' @param gname  Character scalar. Name of the *group* variable holding the
-#'   first period of treatment. Values must be 0 for never‑treated, or a
+#'   first period of treatment. Values must be 0 (or `Inf`, a common
+#'   never-treated encoding, which is mapped to 0) for never-treated, or a
 #'   positive integer representing the first treated period.
 #' @param covars Character vector of additional covariate column names to carry
 #'   through (default `character(0)`). These columns are left untouched and
@@ -45,9 +46,9 @@
 #'   `fetwfe()`/`etwfe()`. All required columns are of the correct type:
 #'   `time_var` is integer, `unit_var` is character, `treatment` is integer
 #'   0/1, and `response` is numeric.
-#' @references Callaway, Brantly and Pedro H.C. Sant'Anna. "Difference-in-
-#' Differences with Multiple Time Periods." Journal of Econometrics, Vol. 225,
-#' No. 2, pp. 200-230, 2021.
+#' @references Callaway, Brantly and Pedro H.C. Sant'Anna.
+#' "Difference-in-Differences with Multiple Time Periods." Journal of
+#' Econometrics, Vol. 225, No. 2, pp. 200-230, 2021.
 #' \doi{10.1016/j.jeconom.2020.12.001},
 #' \url{https://arxiv.org/abs/1803.09015}.
 #' @examples
@@ -112,7 +113,7 @@ attgtToFetwfeDf <- function(
 #' formatted for `etwfe::etwfe()` (McDermott 2024) so that it can be
 #' passed directly to `fetwfe()` or `etwfe()` from the `fetwfe` package. In
 #' particular, it
-#'   * creates an *absorbing‑state* treatment dummy that equals 1 from the
+#'   * creates an *absorbing-state* treatment dummy that equals 1 from the
 #'     first treated period onward* and 0 otherwise,
 #'   * (optionally) drops units that are already treated in the very first
 #'     period of the sample (because `fetwfe()` removes them internally), and
@@ -124,15 +125,15 @@ attgtToFetwfeDf <- function(
 #' @param tvar Character. Column name of the time variable that you pass to `etwfe()` as `tvar`.
 #' @param idvar Character. Column name of the unit identifier (the variable you would
 #'   cluster on, or pass to `etwfe(..., ivar = idvar)` if you were using unit FEs).
-#' @param gvar Character. Column name of the “first treated” cohort variable passed to `etwfe()` as `gvar`.
-#'   Must be `0` for never-treated units, or the (strictly positive) first treated period.
+#' @param gvar Character. Column name of the "first treated" cohort variable passed to `etwfe()` as `gvar`.
+#'   Must be `0` (or `Inf`, which is mapped to `0`) for never-treated units, or the (strictly positive) first treated period.
 #' @param covars Character vector of *additional* covariate columns to keep (default `character(0)`).
 #' @param drop_first_period_treated Logical. Should units already treated in the very first
 #'   sample period be removed?  (`fetwfe()` will drop them internally anyway, but doing it
 #'   here keeps the returned dataframe clean.)  Default `TRUE`.
 #' @param out_names Named list giving the column names that the returned dataframe should have.
 #'   The default (`time_var`, `unit_var`, `treatment`, `response`) matches the arguments usually supplied to
-#'   `fetwfe()`. **Do not change the *names* of this list** – only the *values* – and keep all four.
+#'   `fetwfe()`. **Do not change the *names* of this list** -- only the *values* -- and keep all four.
 #' @param verbose Logical. If `TRUE`, a `message()` reports the count of
 #'   first-period-treated unit-period rows dropped when
 #'   `drop_first_period_treated = TRUE`. Default `FALSE` (silent).
@@ -217,7 +218,7 @@ etwfeToFetwfeDf <- function(
 #' @section Typical usage:
 #' End-users should not call this function directly.  Instead, use one of
 #' the thin wrappers that merely translate argument names:
-#' * [etwfeToFetwfeDf()] - for data already labelled with `etwfe` conventions.
+#' * [etwfeToFetwfeDf()] - for data already labeled with `etwfe` conventions.
 #' * [attgtToFetwfeDf()] - for data prepared for `did::att_gt()`.
 #'
 #' @param data A `data.frame` in long panel format.
@@ -233,7 +234,7 @@ etwfeToFetwfeDf <- function(
 #'   unchanged (default `character(0)`).
 #' @param drop_first_period_treated Logical.  If `TRUE` (default), observations
 #'   that are already treated in the *earliest* sample period are removed before
-#'   creating the treatment dummy.  This mirrors the internal behaviour of
+#'   creating the treatment dummy.  This mirrors the internal behavior of
 #'   **fetwfe** but keeps the returned data frame cleaner.
 #' @param out_names Named list of length four giving the desired column names
 #'   in the returned data frame.  Defaults are
@@ -261,9 +262,11 @@ etwfeToFetwfeDf <- function(
 #'     (irreversible treatment).
 #'   \item `time` and `g` are coerced to `integer`; `unit` to `character`.
 #' }
-#' If any unit ever switches from treated back to untreated
-#' (`diff(treatment) < 0`), a warning is thrown because those units will be
-#' silently dropped by [fetwfe::fetwfe()].
+#' Because `g` is constant within a unit (rule 2) and the absorbing-state dummy
+#' is `1{g > 0 & t >= g}`, treatment is monotone within a unit by construction,
+#' so a treated-to-untreated reversal cannot occur and no reversal check is
+#' performed. A first-treatment period of `Inf` (a common never-treated encoding)
+#' is accepted and mapped to `0`.
 #'
 #' @keywords internal
 #' @noRd
@@ -281,6 +284,20 @@ etwfeToFetwfeDf <- function(
 	verbose = FALSE
 ) {
 	stopifnot(is.data.frame(data))
+	# Validate the `out_names` contract (#268): it must be a *list* (the assembly
+	# below uses `out_names$time` etc., so a named character vector would crash at
+	# `$` with "$ operator is invalid for atomic vectors") containing the four
+	# required keys. Without this, a missing or mistyped key surfaces only as a
+	# cryptic internal error ("select less than one element") that never mentions
+	# `out_names`.
+	out_names_required <- c("time", "unit", "treatment", "response")
+	if (!is.list(out_names) || !all(out_names_required %in% names(out_names))) {
+		stop(
+			"`out_names` must be a list containing the four names `time`, `unit`, ",
+			"`treatment`, and `response`.",
+			call. = FALSE
+		)
+	}
 	required <- unlist(vars, use.names = FALSE)
 	missing <- setdiff(c(required, covars), names(data))
 	if (length(missing)) {
@@ -294,6 +311,11 @@ etwfeToFetwfeDf <- function(
 	## ---------- enforce types --------------------------------------------------
 	df <- data[, unique(c(required, covars))]
 	df[[vars$t]] <- as.integer(df[[vars$t]])
+	# Several ecosystems (fect, staggered, some `did` paths) encode never-treated
+	# as `g = Inf`; the documented contract here is 0. Map Inf -> 0 before the
+	# integer coercion (as.integer(Inf) is NA, which would misleadingly trip the
+	# "Missing values" stop below). (#397)
+	df[[vars$g]][is.infinite(df[[vars$g]])] <- 0
 	df[[vars$g]] <- as.integer(df[[vars$g]])
 	df[[vars$id]] <- as.character(df[[vars$id]])
 
@@ -345,17 +367,11 @@ etwfeToFetwfeDf <- function(
 		1L,
 		0L
 	)
-	bad_units <- with(
-		df,
-		tapply(treat_dummy, df[[vars$id]], function(z) any(diff(z) < 0))
-	)
-	if (any(bad_units)) {
-		warning(
-			sum(bad_units),
-			" unit(s) switch from treated back to untreated. ",
-			"They will be dropped by `fetwfe()`."
-		)
-	}
+	# No treated-to-untreated reversal check: `g` is unit-constant (rule 2 in the
+	# @details), so `treat_dummy = 1{g > 0 & t >= g}` is monotone within a unit by
+	# construction -- a reversal is impossible. The previous `diff()` check ran in
+	# input row order (rows are not sorted until below), so it only measured the
+	# input's row order and fired falsely on time-descending input (#397).
 
 	## ---------- assemble tidy dataframe ---------------------------------------
 	res <- data.frame(

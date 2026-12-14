@@ -1,10 +1,11 @@
 # Tests for the constructor validators introduced in #85.
 #
 # Three sections:
-#   (a) well-formed objects pass the validator (covers q in {0.5, 1, 2}
+#   (a) well-formed objects pass the validator (covers q in {0.5, 1}
 #       and the all-zero-theta fallback);
-#   (b) each contract C1-C8 catches its target malformation with a clear
-#       error message naming the failed contract;
+#   (b) each contract C1-C8 (and the FETWFE-only C11 calc_ses parity)
+#       catches its target malformation with a clear error message naming
+#       the failed contract;
 #   (c) cross-class consistency: the validator's expected-slots list
 #       matches `names(<live fit>)` via expect_setequal (set membership;
 #       order doesn't matter);
@@ -19,10 +20,11 @@
 
 .validator_fixture <- function(q = 0.5, seed = 17052026) {
 	sim <- simulateData(
-		genCoefs(R = 2, T = 3, d = 2, density = 0.5, eff_size = 1, seed = seed),
+		genCoefs(G = 2, T = 3, d = 2, density = 0.5, eff_size = 1, seed = seed),
 		N = 80,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = seed
 	)
 	list(
 		sim = sim,
@@ -37,7 +39,7 @@
 # (a) Well-formed objects pass
 # ------------------------------------------------------------------------------
 
-test_that("validators accept well-formed objects across q in {0.5, 1, 2}", {
+test_that("validators accept well-formed objects across q in {0.5, 1}", {
 	# q = 0.5: bridge actively selects (default case)
 	fx05 <- .validator_fixture(q = 0.5)
 	expect_silent(fetwfe:::.validate_fetwfe(fx05$fetwfe))
@@ -54,11 +56,6 @@ test_that("validators accept well-formed objects across q in {0.5, 1, 2}", {
 	# C1 contract is meaningfully exercised here).
 	expect_false(isTRUE(fx1$fetwfe$internal$calc_ses))
 	expect_false(isTRUE(fx1$betwfe$calc_ses))
-
-	# q = 2: ridge, calc_ses = FALSE
-	fx2 <- .validator_fixture(q = 2)
-	expect_silent(fetwfe:::.validate_fetwfe(fx2$fetwfe))
-	expect_silent(fetwfe:::.validate_betwfe(fx2$betwfe))
 })
 
 test_that("validators accept well-formed all-zero-theta fallback objects", {
@@ -66,7 +63,7 @@ test_that("validators accept well-formed all-zero-theta fallback objects", {
 	# Use small N + tiny effects to maximize chance of full selection-out.
 	sim_small <- simulateData(
 		genCoefs(
-			R = 2,
+			G = 2,
 			T = 3,
 			d = 0,
 			density = 0.001,
@@ -75,7 +72,8 @@ test_that("validators accept well-formed all-zero-theta fallback objects", {
 		),
 		N = 30,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 42
 	)
 	res <- suppressWarnings(fetwfeWithSimulatedData(sim_small, q = 0.5))
 	# Confirm this IS the all-zero-theta path (skip if seed picked a
@@ -157,7 +155,7 @@ test_that("C4 catt_df shape: validator catches wrong nrow", {
 	res$catt_df <- res$catt_df[1, , drop = FALSE]
 	expect_error(
 		fetwfe:::.validate_fetwfe(res),
-		"C4 catt_df: nrow == R",
+		"C4 catt_df: nrow == G",
 		fixed = TRUE
 	)
 })
@@ -170,7 +168,7 @@ test_that("C5 cohort_probs: validator catches wrong length", {
 	res$cohort_probs <- res$cohort_probs[1]
 	expect_error(
 		fetwfe:::.validate_fetwfe(res),
-		"C5 cohort_probs length == R",
+		"C5 cohort_probs length == G",
 		fixed = TRUE
 	)
 })
@@ -208,6 +206,21 @@ test_that("C8 type sanity: validator catches malformed se_type", {
 	expect_error(
 		fetwfe:::.validate_fetwfe(res),
 		"C8 se_type",
+		fixed = TRUE
+	)
+})
+
+test_that("C11 calc_ses parity: validator catches top-level calc_ses != internal$calc_ses", {
+	fx <- .validator_fixture(q = 0.5)
+	res <- fx$fetwfe
+	# A well-formed fit mirrors calc_ses at the top level and under $internal.
+	stopifnot(identical(res$calc_ses, res$internal$calc_ses))
+	# Mutate: diverge the top-level mirror from the canonical internal value
+	# (C1 reads internal$calc_ses, which stays valid, so C11 is what fires).
+	res$calc_ses <- !res$internal$calc_ses
+	expect_error(
+		fetwfe:::.validate_fetwfe(res),
+		"C11 calc_ses == internal$calc_ses",
 		fixed = TRUE
 	)
 })

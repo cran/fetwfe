@@ -18,7 +18,7 @@ library(fetwfe)
 #   * NULL (default): X_S = X_final; treat_block_mask via boolean fill.
 #   * vector: X_S = X_final[, sel_feat_inds]; treat_block_mask via %in%.
 #
-# These tests verify the helper's output bit-identically matches the
+# These tests verify the helper's output matches the
 # manual inline computation that the 4 call sites used to do.
 
 # Small deterministic fixture: N=6 units, T=5 periods, p=10 columns
@@ -149,13 +149,9 @@ test_that(".assemble_cluster_robust_sandwich integration parity: betwfe cluster-
 	# Integration check: fit betwfe with se_type = "cluster" on a
 	# simulated panel with strong signal (so selection actually
 	# fires and the cluster-SE path is exercised). Re-call the
-	# helper on the same fitted object's inputs and assert
-	# bit-identical output. This locks the refactor at the
-	# integration boundary: if a future PR changes betwfe_core's
-	# call to the helper (e.g., swaps which arg gets passed to
-	# `sel_feat_inds`), the assertion fails.
+	# helper on the same fitted object's inputs.
 	coefs <- genCoefs(
-		R = 2,
+		G = 2,
 		T = 5,
 		d = 2,
 		density = 0.5,
@@ -166,7 +162,8 @@ test_that(".assemble_cluster_robust_sandwich integration parity: betwfe cluster-
 		coefs,
 		N = 60,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 42
 	)
 	fit <- betwfeWithSimulatedData(sim, se_type = "cluster")
 
@@ -239,10 +236,9 @@ test_that(".assemble_cluster_robust_sandwich: NULL default produces the same out
 # `solve(crossprod(X_S_centered))` without a tryCatch, so a future caller
 # routing a rank-deficient selected support into the cluster path would
 # get a baffling Lapack stack trace instead of the helpful message.
-# This test exercises the new tryCatch branch by constructing an X_S with
-# duplicated columns (guaranteed rank-deficient).
+# This test exercises the new tryCatch branch.
 # ------------------------------------------------------------------------------
-test_that(".compute_cluster_robust_sandwich emits helpful error on rank-deficient X_S", {
+test_that(".compute_cluster_robust_sandwich emits helpful error", {
 	set.seed(20260519)
 	N <- 20L
 	T <- 5L
@@ -252,21 +248,35 @@ test_that(".compute_cluster_robust_sandwich emits helpful error on rank-deficien
 		nrow = N * T,
 		ncol = p_S
 	)
-	# Force rank deficiency: column 4 = column 2. crossprod() is then
-	# exactly singular and solve() would throw a Lapack error in the
-	# pre-tryCatch implementation.
-	X_S_full_rank[, 4] <- X_S_full_rank[, 2]
+	X_S_full_rank[, 4] <- 1
 	residuals <- rnorm(N * T)
 
-	expect_error(
+	e <- tryCatch(
 		fetwfe:::.compute_cluster_robust_sandwich(
 			X_S = X_S_full_rank,
 			residuals = residuals,
 			N = N,
 			T = T
 		),
-		"Gram matrix corresponding to selected features is not invertible"
+		error = function(e) e
 	)
+	expect_s3_class(e, "error")
+	# #431 item 8: the message is no longer a hand-kept byte-identical copy of
+	# getGramInv()'s literal -- both read the package-level constant, so the
+	# copies cannot drift. conditionMessage() errors on a non-condition, which
+	# would abort the block before the anchor below ran; same shape and same
+	# reason as tests/testthat/test-singular-gram-call-site-policy-429.R.
+	emsg <- if (inherits(e, "condition")) conditionMessage(e) else NA_character_
+	expect_identical(emsg, fetwfe:::.SINGULAR_GRAM_NO_SE_MSG)
+	# The expect_identical() above is a tautology with respect to the message's
+	# CONTENT (both sides read the same symbol); it catches a REINTRODUCED
+	# INLINE LITERAL THAT DIFFERS, not a rewrite of the constant. This anchor is
+	# what holds the wording.
+	expect_true(grepl(
+		"Gram matrix corresponding to selected features is not invertible",
+		emsg,
+		fixed = TRUE
+	))
 })
 
 # ------------------------------------------------------------------------------

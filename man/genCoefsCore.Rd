@@ -2,27 +2,63 @@
 % Please edit documentation in R/gen_coefs.R
 \name{genCoefsCore}
 \alias{genCoefsCore}
-\title{Generate Coefficient Vector for Data Generation}
+\title{Generate Coefficient Vector for Data Generation (core)}
 \usage{
-genCoefsCore(R, T, d, density, eff_size, seed = NULL)
+genCoefsCore(
+  G = NULL,
+  T,
+  d,
+  density,
+  eff_size,
+  fusion_structure = c("cohort", "event_study"),
+  n_signal_cohorts = NULL,
+  treat_base_levels = NULL,
+  seed = NULL,
+  R = NULL
+)
 }
 \arguments{
-\item{R}{Integer. The number of treated cohorts (treatment is assumed to start in periods 2 to
-\code{R + 1}).}
+\item{G}{Integer. The number of treated cohorts (treatment is assumed to start in periods 2 to
+\code{G + 1}). Defaults to \code{NULL}; supply either \code{G} or the
+deprecated alias \code{R} (described below).}
 
 \item{T}{Integer. The total number of time periods.}
 
 \item{d}{Integer. The number of time-invariant covariates. If \code{d > 0}, additional terms
 corresponding to covariate main effects and interactions are included in \code{beta}.}
 
-\item{density}{Numeric in (0,1). The probability that any given entry in the initial sparse
-coefficient vector \code{theta} is nonzero.}
+\item{density}{Numeric in (0,1]. The probability that any given entry in the initial
+coefficient vector \code{theta} is nonzero. \code{density = 1} gives a fully dense
+(non-sparse) coefficient vector. A \code{density} so small that an all-zero draw is
+near-certain is rejected rather than retried forever: the coefficient draw is retried
+at most 10,000 times and then errors.}
 
 \item{eff_size}{Numeric. The magnitude used to scale nonzero entries in \code{theta}. Each
 nonzero entry is set to \code{eff_size} or \code{-eff_size} (with a 60 percent chance for a
 positive value).}
 
-\item{seed}{(Optional) Integer. Seed for reproducibility.}
+\item{fusion_structure}{Character. One of \code{"cohort"} (default) or
+\code{"event_study"}. Selects the inverse fusion transform applied to the
+base treatment-effect block and (when \code{d > 0}) each
+covariate-by-treatment interaction block, controlling the basis in which the
+true treatment effects are sparse. \code{"cohort"} is byte-identical to
+previous behavior; \code{"event_study"} fuses effects at the same time since
+treatment across cohorts. See \code{genCoefs()} for details.}
+
+\item{n_signal_cohorts, treat_base_levels}{(Optional) Targeted-sparsity mode
+(#332). Both \code{NULL} (the default) is the unchanged, byte-identical
+uniform-\code{density} path. Otherwise the treatment signal is placed
+deterministically on the per-cohort fused base levels for a sparse,
+non-degenerate, heterogeneous high-dimensional DGP. See \code{genCoefs()} for
+the full description; the two are mutually exclusive.}
+
+\item{seed}{(Optional) Integer. Seed for reproducibility. If supplied, must
+be within \code{+/- .Machine$integer.max}. \code{NA} (or
+\code{NULL}) means "draw from the ambient random-number generator" --- no
+\code{set.seed()} is called.}
+
+\item{R}{Deprecated. The former name for \code{G}; still accepted with a
+deprecation warning, and will be removed in a future release. Use \code{G}.}
 }
 \value{
 A list with two elements:
@@ -39,31 +75,36 @@ restrictions encoded in the FETWFE model are sparse. \code{beta} is derived from
 This function generates a coefficient vector \code{beta} along with a sparse auxiliary vector
 \code{theta} for simulation studies of the fused extended two-way fixed effects estimator. The
 returned \code{beta} is formatted to align with the design matrix created by
-\code{genRandomData()}, and is a valid input for the \code{beta} argument of that function. The
+\code{simulateDataCore()}, and is a valid input for the \code{beta} argument of that function. The
 vector \code{theta} is sparse, with nonzero entries occurring with probability \code{density} and
 scaled by \code{eff_size}. See the simulation studies section of Faletto (2025) for details.
 }
 \details{
 The length of \code{beta} is given by
-\deqn{p = R + (T - 1) + d + dR + d(T - 1) + \mathit{num\_treats} + (\mathit{num\_treats} \times d)}{p = R + (T - 1) + d + dR + d(T - 1) + num_treats + (num_treats * d)},
+\deqn{p = G + (T - 1) + d + dG + d(T - 1) + \mathit{num\_treats} + (\mathit{num\_treats} \times d)}{p = G + (T - 1) + d + dG + d(T - 1) + num_treats + (num_treats * d)},
 where the number of treatment parameters is defined as
-\deqn{\mathit{num\_treats} = T \times R - \frac{R(R+1)}{2}}{num_treats = T * R - R(R+1)/2}.
+\deqn{\mathit{num\_treats} = T \times G - \frac{G(G+1)}{2}}{num_treats = T * G - G(G+1)/2}.
 
 The function operates in two steps:
 \enumerate{
 \item It first creates a sparse vector \code{theta} of length \eqn{p}, with nonzero entries
 occurring
 with probability \code{density}. Nonzero entries are set to \code{eff_size} or \code{-eff_size}
-(with a 60\\% chance for a positive value).
+(with a 60\% chance for a positive value).
 \item The full coefficient vector \code{beta} is then computed by applying an inverse fusion
-transform to \code{theta} using internal routines (e.g.,
-\code{genBackwardsInvFusionTransformMat()} and \code{genInvTwoWayFusionTransformMat()}).
+transform to \code{theta} using internal routines:
+\code{genBackwardsInvFusionTransformMat()} for the fixed-effect blocks and,
+for the base treatment-effect block and (when \code{d > 0}) each
+covariate-by-treatment interaction block,
+\code{genInvTwoWayFusionTransformMat()} when
+\code{fusion_structure = "cohort"} or \code{genInvEventStudyFusionTransformMat()}
+when \code{fusion_structure = "event_study"}.
 }
 }
 \examples{
 \dontrun{
   # Set parameters for the coefficient generation
-  R <- 3         # Number of treated cohorts
+  G <- 3         # Number of treated cohorts
   T <- 6         # Total number of time periods
   d <- 2         # Number of covariates
   density <- 0.1 # Probability that an entry in the initial vector is nonzero
@@ -71,17 +112,17 @@ transform to \code{theta} using internal routines (e.g.,
   seed <- 789    # Seed for reproducibility
 
   # Generate coefficients using genCoefsCore()
-  coefs_core <- genCoefsCore(R = R, T = T, d = d, density = density,
+  coefs_core <- genCoefsCore(G = G, T = T, d = d, density = density,
   eff_size = eff_size, seed = seed)
   beta <- coefs_core$beta
   theta <- coefs_core$theta
 
   # For diagnostic purposes, compute the expected length of beta.
   # The length p is defined internally as:
-  #   p = R + (T - 1) + d + d*R + d*(T - 1) + num_treats + num_treats*d,
-  # where num_treats = T * R - (R*(R+1))/2.
-  num_treats <- T * R - (R * (R + 1)) / 2
-  p_expected <- R + (T - 1) + d + d * R + d * (T - 1) + num_treats + num_treats * d
+  #   p = G + (T - 1) + d + d*G + d*(T - 1) + num_treats + num_treats*d,
+  # where num_treats = T * G - (G*(G+1))/2.
+  num_treats <- T * G - (G * (G + 1)) / 2
+  p_expected <- G + (T - 1) + d + d * G + d * (T - 1) + num_treats + num_treats * d
 
   cat("Length of beta:", length(beta), "\nExpected length:", p_expected, "\n")
 }

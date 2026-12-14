@@ -5,8 +5,7 @@
 # the within-estimator implementation. The fix replaces it with REML via
 # `lme4::lmer(y ~ X + (1 | unit), REML = TRUE)`. Tests below verify that the
 # new estimator recovers both variance components to within a factor of 2 of
-# truth on synthetic panels, and that the dependency-fallback path works
-# when lme4 isn't available.
+# truth on synthetic panels.
 #
 # The tests deliberately call `fetwfe()` and `fetwfe:::estOmegaSqrtInv()`
 # DIRECTLY (not `fetwfeWithSimulatedData()`), because the latter passes the
@@ -21,7 +20,7 @@ test_that("estOmegaSqrtInv recovers sig_eps_sq and sig_eps_c_sq via REML", {
 	# Generate a synthetic panel with known variance components.
 	set.seed(20260515)
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 2,
 		density = 0.5,
@@ -32,7 +31,8 @@ test_that("estOmegaSqrtInv recovers sig_eps_sq and sig_eps_c_sq via REML", {
 		coefs,
 		N = 200,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 2
+		sig_eps_c_sq = 2,
+		seed = 20260515
 	)
 
 	# Call estOmegaSqrtInv() directly on the simulator's design matrix.
@@ -60,7 +60,7 @@ test_that("fetwfe() invokes the REML estimator when sig values are NA", {
 	# where the estimator collapsed to ~0 silently).
 	set.seed(20260516)
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 2,
 		density = 0.5,
@@ -71,7 +71,8 @@ test_that("fetwfe() invokes the REML estimator when sig values are NA", {
 		coefs,
 		N = 200,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 2
+		sig_eps_c_sq = 2,
+		seed = 20260516
 	)
 	res <- fetwfe(
 		pdata = sim$pdata,
@@ -89,11 +90,6 @@ test_that("fetwfe() invokes the REML estimator when sig values are NA", {
 })
 
 test_that("estOmegaSqrtInv error path mentions lme4 in the message body", {
-	# We can't reliably stub requireNamespace from outside the package
-	# namespace, so this test reads the function's source to verify the
-	# error message points users at install.packages('lme4') or supplying
-	# σ values manually. A weaker check than runtime stubbing but
-	# sufficient to catch regression of the user-facing message text.
 	src <- paste(
 		deparse(body(fetwfe:::estOmegaSqrtInv)),
 		collapse = "\n"
@@ -105,7 +101,7 @@ test_that("estOmegaSqrtInv error path mentions lme4 in the message body", {
 
 # ------------------------------------------------------------------------------
 # Item 16: closed-form Omega^(-1/2) matches expm::sqrtm(solve(Omega)) to
-# machine epsilon. Validates the perf rewrite at R/core_funcs.R that replaces
+# machine epsilon. Validates the perf rewrite in R/gls_machinery.R that replaces
 # the matrix-square-root call with the closed form derived from
 # Omega's two-eigenvalue spectral decomposition (eigenvalues
 # sig_eps_sq + T * sig_eps_c_sq on span(1_T) and sig_eps_sq on its
@@ -152,7 +148,7 @@ test_that("closed-form Omega^(-1/2) matches expm::sqrtm(solve(Omega))", {
 # ------------------------------------------------------------------------------
 # Item 16: end-to-end estimator outputs unchanged after closed-form
 # Omega^(-1/2) replaces expm::sqrtm(solve(Omega)) at the single use site
-# (`.estimate_variance_and_gls()` in R/core_funcs.R). Frozen-seed regression
+# (`.estimate_variance_and_gls()` in R/gls_machinery.R). Frozen-seed regression
 # against numerical-equivalence references captured from a single
 # `fetwfeWithSimulatedData()` run on the standard small test fixture.
 # Tolerance 1e-10: the only floating-point divergence between the two
@@ -170,7 +166,7 @@ test_that("end-to-end fetwfe outputs unchanged with closed-form Omega^(-1/2)", {
 
 	set.seed(20260519)
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 2,
 		density = 0.5,
@@ -181,7 +177,8 @@ test_that("end-to-end fetwfe outputs unchanged with closed-form Omega^(-1/2)", {
 		coefs,
 		N = 60,
 		sig_eps_sq = 1.0,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 20260519
 	)
 
 	# Call .estimate_variance_and_gls() with known sig values to exercise

@@ -2,7 +2,7 @@
 #
 # Two main goals:
 #   (1) #73 regression: eventStudy() returns all-NA SEs when the
-#       fitted object's calc_ses is FALSE (q in {1, 2} for fetwfe/betwfe).
+#       fitted object's calc_ses is FALSE (q = 1 for fetwfe/betwfe).
 #   (2) Cross-class method-entry checks: each .check_for_<method>()
 #       helper accepts well-formed input, returns the expected shape,
 #       and is wired into the corresponding method's entry point.
@@ -11,19 +11,33 @@
 # Shared fixture
 # ------------------------------------------------------------------------------
 
+.precond_fixture_cache <- new.env(parent = emptyenv())
 .precond_fixture <- function(q = 0.5, seed = 1) {
-	sim <- simulateData(
-		genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2, seed = seed),
-		N = 120,
-		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
-	)
-	list(
-		sim = sim,
-		fetwfe = suppressWarnings(fetwfeWithSimulatedData(sim, q = q)),
-		etwfe = suppressWarnings(etwfeWithSimulatedData(sim)),
-		betwfe = suppressWarnings(betwfeWithSimulatedData(sim, q = q))
-	)
+	key <- paste(q, seed, sep = ":")
+	if (!exists(key, envir = .precond_fixture_cache, inherits = FALSE)) {
+		sim <- simulateData(
+			genCoefs(
+				G = 3,
+				T = 6,
+				d = 2,
+				density = 0.5,
+				eff_size = 2,
+				seed = seed
+			),
+			N = 120,
+			sig_eps_sq = 1,
+			sig_eps_c_sq = 0.5,
+			seed = seed
+		)
+		fx <- list(
+			sim = sim,
+			fetwfe = suppressWarnings(fetwfeWithSimulatedData(sim, q = q)),
+			etwfe = suppressWarnings(etwfeWithSimulatedData(sim)),
+			betwfe = suppressWarnings(betwfeWithSimulatedData(sim, q = q))
+		)
+		assign(key, fx, envir = .precond_fixture_cache)
+	}
+	get(key, envir = .precond_fixture_cache, inherits = FALSE)
 }
 
 # ------------------------------------------------------------------------------
@@ -43,15 +57,6 @@ test_that("eventStudy(fetwfe(q=1)) returns all-NA SEs and p-values (fixes #73)",
 	expect_true(any(is.finite(es$estimate)))
 })
 
-test_that("eventStudy(fetwfe(q=2)) returns all-NA SEs (ridge, fixes #73)", {
-	fx <- .precond_fixture(q = 2)
-	expect_true(is.na(fx$fetwfe$att_se))
-	expect_false(isTRUE(fx$fetwfe$internal$calc_ses))
-	es <- eventStudy(fx$fetwfe)
-	expect_true(all(is.na(es$se)))
-	expect_true(all(is.na(es$p_value)))
-})
-
 test_that("eventStudy(betwfe(q=1)) returns all-NA SEs (fixes #73 for BETWFE)", {
 	fx <- .precond_fixture(q = 1)
 	expect_true(is.na(fx$betwfe$att_se))
@@ -59,13 +64,6 @@ test_that("eventStudy(betwfe(q=1)) returns all-NA SEs (fixes #73 for BETWFE)", {
 	es <- eventStudy(fx$betwfe)
 	expect_true(all(is.na(es$se)))
 	expect_true(all(is.na(es$p_value)))
-})
-
-test_that("eventStudy(betwfe(q=2)) returns all-NA SEs (ridge, fixes #73)", {
-	fx <- .precond_fixture(q = 2)
-	expect_true(is.na(fx$betwfe$att_se))
-	es <- eventStudy(fx$betwfe)
-	expect_true(all(is.na(es$se)))
 })
 
 test_that("eventStudy still produces finite SEs on the valid paths (regression check)", {
@@ -121,17 +119,17 @@ test_that("preconditions reject non-estimator objects with a clear message", {
 	not_estimator <- list(att_hat = 0.5, foo = "bar")
 	expect_error(
 		fetwfe:::.assert_estimator_object(not_estimator),
-		"Expected a `fetwfe`, `etwfe`, `betwfe`, or `twfeCovs` object",
+		"Expected a `fetwfe`, `fetwfe_etwfe`, `betwfe`, or `twfeCovs` object",
 		fixed = TRUE
 	)
 	expect_error(
 		fetwfe:::.check_for_event_study(not_estimator),
-		"Expected a `fetwfe`, `etwfe`, `betwfe`, or `twfeCovs` object",
+		"Expected a `fetwfe`, `fetwfe_etwfe`, `betwfe`, or `twfeCovs` object",
 		fixed = TRUE
 	)
 	expect_error(
 		fetwfe:::.check_for_augment(not_estimator),
-		"Expected a `fetwfe`, `etwfe`, `betwfe`, or `twfeCovs` object",
+		"Expected a `fetwfe`, `fetwfe_etwfe`, `betwfe`, or `twfeCovs` object",
 		fixed = TRUE
 	)
 })
@@ -162,10 +160,11 @@ test_that("precondition catches hand-modified objects that violate C1 (att_se NA
 test_that("eventStudy respects calc_ses under se_type='cluster' × q=1", {
 	# Use a panel large enough for the cluster path to be well-conditioned.
 	sim <- simulateData(
-		genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2, seed = 1),
+		genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2, seed = 1),
 		N = 200,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 1
 	)
 	res <- suppressWarnings(
 		fetwfeWithSimulatedData(sim, q = 1, se_type = "cluster")

@@ -9,6 +9,7 @@ library(fetwfe)
 # Test 1: Check that valid input produces a list with the expected output elements.
 # ------------------------------------------------------------------------------
 test_that("fetwfe returns expected output structure with valid input", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data() # uses N = 30, T = 10 by default
 
 	result <- fetwfe(
@@ -56,7 +57,7 @@ test_that("fetwfe returns expected output structure with valid input", {
 	# Also check that catt_df is a data frame with the expected column names.
 	expect_s3_class(result$catt_df, "data.frame")
 	expect_true(all(
-		c("Cohort", "Estimated TE", "SE", "ConfIntLow", "ConfIntHigh") %in%
+		c("cohort", "estimate", "se", "ci_low", "ci_high") %in%
 			colnames(result$catt_df)
 	))
 })
@@ -204,6 +205,7 @@ test_that("fetwfe errors when response is not numeric", {
 # Test 9: Warning when alpha > 0.5.
 # ------------------------------------------------------------------------------
 test_that("fetwfe warns when alpha > 0.5", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data()
 
 	expect_warning(
@@ -303,6 +305,7 @@ test_that("fetwfe errors when data has fewer than 4 rows", {
 # Test 13: Test that optional lambda parameters are handled.
 # ------------------------------------------------------------------------------
 test_that("fetwfe returns expected output when lambda parameters are supplied", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 10, R = 9, seed = 456)
 
 	result <- fetwfe(
@@ -312,6 +315,9 @@ test_that("fetwfe returns expected output when lambda parameters are supplied", 
 		treatment = "treatment",
 		covs = c("cov1", "cov2"),
 		response = "y",
+		# Custom lambda grid only applies on the BIC path (CV builds its own;
+		# #185 IC1). Set bic so the supplied grid is actually exercised.
+		lambda_selection = "bic",
 		lambda.max = 5,
 		lambda.min = 0.5,
 		nlambda = 50,
@@ -329,6 +335,7 @@ test_that("fetwfe returns expected output when lambda parameters are supplied", 
 # when q >= 1.
 # ------------------------------------------------------------------------------
 test_that("fetwfe returns att_se for q < 1 and att_se is NA for q >= 1", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 10, R = 9, seed = 789)
 
 	result1 <- fetwfe(
@@ -351,27 +358,28 @@ test_that("fetwfe returns att_se for q < 1 and att_se is NA for q >= 1", {
 		treatment = "treatment",
 		covs = c("cov1", "cov2"),
 		response = "y",
-		q = 2, # ridge-like penalty, where SE is not computed
+		q = 1, # lasso penalty, where SE is not computed
 		verbose = FALSE
 	)
 	expect_false(result2$internal$calc_ses)
 	expect_true(is.na(result2$att_se))
-	# Issue #84 item 3: q >= 1 ridge contract surface — `att_se` is NA AND
+	# q = 1 contract surface: `att_se` is NA AND
 	# every dependent SE / p-value / CI is NA. Tightening the contract here
 	# locks the surface against a future regression that surfaces a stale
 	# bridge-regime SE through any of these slots.
 	expect_true(is.na(result2$att_p_value))
 	expect_true(all(is.na(result2$catt_ses)))
-	expect_true(all(is.na(result2$catt_df$SE)))
-	expect_true(all(is.na(result2$catt_df$ConfIntLow)))
-	expect_true(all(is.na(result2$catt_df$ConfIntHigh)))
-	expect_true(all(is.na(result2$catt_df$P_value)))
+	expect_true(all(is.na(result2$catt_df$se)))
+	expect_true(all(is.na(result2$catt_df$ci_low)))
+	expect_true(all(is.na(result2$catt_df$ci_high)))
+	expect_true(all(is.na(result2$catt_df$p_value)))
 })
 
 # ------------------------------------------------------------------------------
 # Test 15: Test that a warning is thrown when all covariates are constant.
 # ------------------------------------------------------------------------------
 test_that("fetwfe warns when all covariates are removed due to constant values", {
+	skip_if_not_installed("lme4")
 	df_const <- generate_panel_data(N = 30, T = 10, R = 9, seed = 101)
 	# Set both covariates to a constant value
 	df_const$cov1 <- 1
@@ -388,8 +396,7 @@ test_that("fetwfe warns when all covariates are removed due to constant values",
 			verbose = FALSE
 		),
 		regexp = "All remaining covariates were removed because they were constant across units",
-		fixed = TRUE, # literal match
-		all = FALSE # accept extra warnings
+		fixed = TRUE # literal match
 	)
 })
 
@@ -397,6 +404,7 @@ test_that("fetwfe warns when all covariates are removed due to constant values",
 # Test 16: Test that the overall ATT (att_hat) is numeric and non-missing.
 # ------------------------------------------------------------------------------
 test_that("fetwfe returns a valid numeric overall ATT", {
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 10, R = 9, seed = 202)
 
 	result <- fetwfe(
@@ -462,6 +470,7 @@ test_that("minimal data set requires provided noise variance", {
 # Test 19: Test that function works on only two cohorts
 # ------------------------------------------------------------------------------
 test_that("fetwfe works on only two cohorts", {
+	skip_if_not_installed("lme4")
 	# Create a balanced panel with N = 6 units and T = 5 time periods.
 	df <- generate_panel_data(N = 30, T = 10, R = 2, seed = 202)
 
@@ -480,24 +489,27 @@ test_that("fetwfe works on only two cohorts", {
 })
 
 # ------------------------------------------------------------------------------
-# Test 20: Test that at least 2 treated cohorts requires
+# Test 20: A single treated cohort (G = 1) is now supported (#112).
 # ------------------------------------------------------------------------------
-test_that("at least two treated cohorts required", {
-	# Create a balanced panel with N = 3 units and T = 3 time periods.
+test_that("single treated cohort (G = 1) is supported", {
+	skip_if_not_installed("lme4")
+	# A balanced panel with N = 30 units and T = 10 periods. With R = 1 the
+	# helper produces a single treated cohort (adopting at t = 2) plus
+	# never-treated units.
 	df <- generate_panel_data(N = 30, T = 10, R = 1, seed = 202)
 
-	expect_error(
-		fetwfe(
-			pdata = df,
-			time_var = "time",
-			unit_var = "unit",
-			treatment = "treatment",
-			covs = c("cov1", "cov2"),
-			response = "y",
-			verbose = FALSE
-		),
-		"Only one treated cohort detected in data. Currently fetwfe and etwfe only support data sets with at least two treated cohorts."
+	res <- fetwfe(
+		pdata = df,
+		time_var = "time",
+		unit_var = "unit",
+		treatment = "treatment",
+		covs = c("cov1", "cov2"),
+		response = "y",
+		verbose = FALSE
 	)
+	expect_s3_class(res, "fetwfe")
+	expect_equal(res$G, 1)
+	expect_true(is.finite(res$att_hat))
 })
 
 
@@ -529,7 +541,7 @@ test_that("Overall ATT standard error is non-negative for q < 1", {
 test_that("Overall ATT standard error is NA for q >= 1", {
 	df <- generate_panel_data(N = 30, T = 10, R = 9, seed = 404)
 
-	# q >= 1 (ridge-like): standard error is not computed
+	# q = 1 (lasso): standard error is not computed
 	result <- fetwfe(
 		pdata = df,
 		time_var = "time",
@@ -537,21 +549,21 @@ test_that("Overall ATT standard error is NA for q >= 1", {
 		treatment = "treatment",
 		covs = c("cov1", "cov2"),
 		response = "y",
-		q = 2,
+		q = 1,
 		verbose = FALSE,
 		sig_eps_sq = 1,
 		sig_eps_c_sq = 1
 	)
 
 	expect_true(is.na(result$att_se))
-	# Issue #84 item 3: q >= 1 ridge contract surface — same tightening as
+	# q = 1 contract surface: same tightening as
 	# the bridge-regime test in test 14 above.
 	expect_true(is.na(result$att_p_value))
 	expect_true(all(is.na(result$catt_ses)))
-	expect_true(all(is.na(result$catt_df$SE)))
-	expect_true(all(is.na(result$catt_df$ConfIntLow)))
-	expect_true(all(is.na(result$catt_df$ConfIntHigh)))
-	expect_true(all(is.na(result$catt_df$P_value)))
+	expect_true(all(is.na(result$catt_df$se)))
+	expect_true(all(is.na(result$catt_df$ci_low)))
+	expect_true(all(is.na(result$catt_df$ci_high)))
+	expect_true(all(is.na(result$catt_df$p_value)))
 })
 
 # ------------------------------------------------------------------------------
@@ -660,6 +672,8 @@ test_that("Overall and cohort-specific treatment effects are valid", {
 # (processCovs() should issue a warning but continue.)
 # ------------------------------------------------------------------------------
 test_that("Estimator works with no covariates again", {
+	skip_if_not_installed("dplyr")
+	skip_if_not_installed("lme4")
 	set.seed(123456L)
 
 	# 5 time periods, 30 individuals, and 4 waves of treatment
@@ -739,6 +753,9 @@ test_that("Estimator works with no covariates again", {
 # Test 27: Test that adding ridge regularization works
 # ------------------------------------------------------------------------------
 test_that("adding ridge regularization to fetwfe works", {
+	# Slow multi-cohort ridge-regularization fit check (#495).
+	skip_on_cran()
+	skip_if_not_installed("lme4")
 	df <- generate_panel_data(N = 30, T = 10, R = 9, seed = 202)
 
 	result <- fetwfe(
@@ -772,6 +789,9 @@ test_that("adding ridge regularization to fetwfe works", {
 })
 
 test_that("data application works with ridge penalty", {
+	# Slow real-data divorce ridge-penalty check (#495).
+	skip_on_cran()
+	skip_if_not_installed("bacondecomp")
 	set.seed(23451)
 
 	library(bacondecomp)
@@ -857,7 +877,9 @@ test_that("fetwfe handles factor covariates appropriately", {
 # ------------------------------------------------------------------------------
 # Test 30: Check that tibbles work
 # ------------------------------------------------------------------------------
-test_that("tibbles work as input to fewtfe", {
+test_that("tibbles work as input to fetwfe", {
+	skip_if_not_installed("lme4")
+	skip_if_not_installed("tibble")
 	df <- generate_panel_data() # uses N = 30, T = 10 by default
 
 	result <- fetwfe(
@@ -905,28 +927,30 @@ test_that("tibbles work as input to fewtfe", {
 	# Also check that catt_df is a data frame with the expected column names.
 	expect_s3_class(result$catt_df, "data.frame")
 	expect_true(all(
-		c("Cohort", "Estimated TE", "SE", "ConfIntLow", "ConfIntHigh") %in%
+		c("cohort", "estimate", "se", "ci_low", "ci_high") %in%
 			colnames(result$catt_df)
 	))
 })
 
 # ------------------------------------------------------------------------------
-# Test: fetwfe surfaces P_value and selected in catt_df
+# Test: fetwfe surfaces p_value and selected in catt_df
 # ------------------------------------------------------------------------------
-test_that("fetwfe surfaces P_value and selected in catt_df", {
+test_that("fetwfe surfaces p_value and selected in catt_df", {
 	set.seed(2026)
-	sim <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+	sim <- genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+	# coefs built without a seed: continue the ambient RNG (seed = NA, #250).
 	dat <- simulateData(
 		sim,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = NA
 	)
 	res <- fetwfeWithSimulatedData(dat, verbose = FALSE)
 
-	expect_true("P_value" %in% colnames(res$catt_df))
+	expect_true("p_value" %in% colnames(res$catt_df))
 	expect_true("selected" %in% colnames(res$catt_df))
-	expect_type(res$catt_df$P_value, "double")
+	expect_type(res$catt_df$p_value, "double")
 	expect_type(res$catt_df$selected, "logical")
 
 	expect_true("att_p_value" %in% names(res))
@@ -935,16 +959,16 @@ test_that("fetwfe surfaces P_value and selected in catt_df", {
 	expect_length(res$att_p_value, 1)
 	expect_length(res$att_selected, 1)
 
-	# P_value semantics: in [0, 1] when not NA; NA exactly when the cohort
-	# is selected out (Estimated TE == 0).
-	non_na <- !is.na(res$catt_df$P_value)
-	expect_true(all(res$catt_df$P_value[non_na] >= 0))
-	expect_true(all(res$catt_df$P_value[non_na] <= 1))
+	# p_value semantics: in [0, 1] when not NA; NA exactly when the cohort
+	# is selected out (estimate == 0).
+	non_na <- !is.na(res$catt_df$p_value)
+	expect_true(all(res$catt_df$p_value[non_na] >= 0))
+	expect_true(all(res$catt_df$p_value[non_na] <= 1))
 	expect_identical(
 		res$catt_df$selected,
-		res$catt_df[["Estimated TE"]] != 0
+		res$catt_df[["estimate"]] != 0
 	)
-	expect_true(all(is.na(res$catt_df$P_value[!res$catt_df$selected])))
+	expect_true(all(is.na(res$catt_df$p_value[!res$catt_df$selected])))
 })
 
 # ------------------------------------------------------------------------------
@@ -955,44 +979,51 @@ test_that("fetwfe surfaces P_value and selected in catt_df", {
 # ------------------------------------------------------------------------------
 test_that("fetwfe produces at least one selected-out cohort in a sparse simulation", {
 	set.seed(2026)
-	sim <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+	sim <- genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+	# coefs built without a seed: continue the ambient RNG (seed = NA, #250).
 	dat <- simulateData(
 		sim,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = NA
 	)
 	res <- fetwfeWithSimulatedData(dat, verbose = FALSE)
 
-	expect_gt(sum(res$catt_df[["Estimated TE"]] == 0), 0)
+	expect_gt(sum(res$catt_df[["estimate"]] == 0), 0)
 })
 
 # ------------------------------------------------------------------------------
-# Test: order_by = "pvalue" sorts by ascending P_value with NAs last
+# Test: order_by = "pvalue" sorts by ascending p_value with NAs last
 # ------------------------------------------------------------------------------
-test_that("order_by = 'pvalue' sorts CATT by ascending P_value with NAs last", {
-	# Use a simulation that yields a mix of selected (non-NA P_value) and
-	# selected-out (NA P_value) cohorts so we can verify both the
+test_that("order_by = 'pvalue' sorts CATT by ascending p_value with NAs last", {
+	# Use a simulation that yields a mix of selected (non-NA p_value) and
+	# selected-out (NA p_value) cohorts so we can verify both the
 	# ascending sort AND the NA-last placement, not just one or the other.
 	set.seed(2026)
-	sim <- genCoefs(R = 4, T = 6, d = 2, density = 0.3, eff_size = 2)
+	sim <- genCoefs(G = 4, T = 6, d = 2, density = 0.3, eff_size = 2)
+	# coefs built without a seed: continue the ambient RNG (seed = NA, #250).
 	dat <- simulateData(
 		sim,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = NA
 	)
 	res <- fetwfeWithSimulatedData(dat, verbose = FALSE)
 
-	# Guard: the test is only meaningful when both non-NA and NA P_values
+	# Guard: the test is only meaningful when both non-NA and NA p_values
 	# are present.
-	expect_gte(sum(!is.na(res$catt_df$P_value)), 2)
-	expect_gte(sum(is.na(res$catt_df$P_value)), 1)
+	expect_gte(sum(!is.na(res$catt_df$p_value)), 2)
+	expect_gte(sum(is.na(res$catt_df$p_value)), 1)
 
 	output_lines <- capture.output(print(res, order_by = "pvalue"))
 
+	# Match the CATT block header regardless of the band-type label suffix
+	# added in #197 ("... (CATT) [simultaneous 95% CI]:"). This test locks
+	# the cohort SORT order, not the header text.
 	header_idx <- grep(
-		"Cohort Average Treatment Effects \\(CATT\\):",
+		"Cohort Average Treatment Effects \\(CATT\\)",
 		output_lines
 	)
 	expect_length(header_idx, 1)
@@ -1009,11 +1040,11 @@ test_that("order_by = 'pvalue' sorts CATT by ascending P_value with NAs last", {
 	)
 
 	expected_order <- order(
-		res$catt_df$P_value,
+		res$catt_df$p_value,
 		na.last = TRUE
 	)
 	expected_cohorts <- as.character(
-		res$catt_df$Cohort[expected_order]
+		res$catt_df$cohort[expected_order]
 	)
 	expect_equal(first_tokens, expected_cohorts)
 
@@ -1021,20 +1052,20 @@ test_that("order_by = 'pvalue' sorts CATT by ascending P_value with NAs last", {
 	# printed non-NA rows, not just that the overall order matches one
 	# specific permutation. This catches a future regression where the
 	# sort logic accidentally became descending or unstable.
-	non_na_idx <- which(!is.na(res$catt_df$P_value))
+	non_na_idx <- which(!is.na(res$catt_df$p_value))
 	first_non_na_cohort <- as.character(
-		res$catt_df$Cohort[non_na_idx][which.min(
-			res$catt_df$P_value[non_na_idx]
+		res$catt_df$cohort[non_na_idx][which.min(
+			res$catt_df$p_value[non_na_idx]
 		)]
 	)
 	expect_equal(first_tokens[1], first_non_na_cohort)
-	# Printed non-NA P_values appear in non-decreasing order.
+	# Printed non-NA p_values appear in non-decreasing order.
 	printed_non_na_cohorts <- first_tokens[
-		first_tokens %in% as.character(res$catt_df$Cohort[non_na_idx])
+		first_tokens %in% as.character(res$catt_df$cohort[non_na_idx])
 	]
-	printed_p_values <- res$catt_df$P_value[match(
+	printed_p_values <- res$catt_df$p_value[match(
 		printed_non_na_cohorts,
-		as.character(res$catt_df$Cohort)
+		as.character(res$catt_df$cohort)
 	)]
 	expect_equal(printed_p_values, sort(printed_p_values))
 })
@@ -1043,6 +1074,9 @@ test_that("order_by = 'pvalue' sorts CATT by ascending P_value with NAs last", {
 # Test: fetwfe auto-truncates a no-never-treated panel (default)
 # ------------------------------------------------------------------------------
 test_that("fetwfe auto-truncates a panel with no never-treated units (default)", {
+	# Slow auto-truncation fit check (#495).
+	skip_on_cran()
+	skip_if_not_installed("lme4")
 	df_bad <- generate_bad_panel_data(N = 200, T = 10, seed = 123)
 
 	expect_warning(
@@ -1065,9 +1099,11 @@ test_that("fetwfe auto-truncates a panel with no never-treated units (default)",
 })
 
 # ------------------------------------------------------------------------------
-# Test: fetwfe errors cleanly when truncation would yield < 2 retained cohorts
+# Test: fetwfe errors cleanly when truncation would yield 0 retained cohorts.
+# (Under the #112 relaxation to G >= 1, a single retained cohort now succeeds;
+# this fixture leaves zero retained cohorts, which still fails.)
 # ------------------------------------------------------------------------------
-test_that("fetwfe errors cleanly when no-never-treated truncation would yield < 2 cohorts", {
+test_that("fetwfe errors cleanly when no-never-treated truncation would yield 0 cohorts", {
 	# All units share a single cohort start time, no never-treated.
 	# Five units, six time periods, every unit starts treatment at t = 4.
 	N <- 5
@@ -1100,55 +1136,14 @@ test_that("fetwfe errors cleanly when no-never-treated truncation would yield < 
 })
 
 # ------------------------------------------------------------------------------
-# Helpers for se_type tests: small F1-conforming and AR(1)-corrupted panels.
-# simulateData() produces F1-conforming shocks only; for the serially-correlated
-# fixture we add an AR(1) shock per unit on top of the simulated response.
-# ------------------------------------------------------------------------------
-make_se_type_panel <- function(seed = 2026, N = 120) {
-	set.seed(seed)
-	sim_coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
-	simulateData(sim_coefs, N = N, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
-}
-
-make_ar1_panel <- function(seed = 7, N = 150, rho = 0.85, sd_e = 1) {
-	set.seed(seed)
-	sim_coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
-	sim <- simulateData(
-		sim_coefs,
-		N = N,
-		sig_eps_sq = 0.5,
-		sig_eps_c_sq = 0.5
-	)
-	pdata <- sim$pdata
-	pdata <- pdata[order(pdata$unit, pdata$time), ]
-	units <- unique(pdata$unit)
-	T_ <- length(unique(pdata$time))
-	set.seed(seed + 100)
-	for (u in units) {
-		idx <- which(pdata$unit == u)
-		ar <- numeric(T_)
-		ar[1] <- rnorm(1, sd = sd_e / sqrt(1 - rho^2))
-		for (t in 2:T_) {
-			ar[t] <- rho * ar[t - 1] + rnorm(1, sd = sd_e)
-		}
-		pdata[idx, sim$response] <- pdata[idx, sim$response] + ar
-	}
-	sim$pdata <- pdata
-	sim
-}
-
-# ------------------------------------------------------------------------------
 # Test: fetwfe with se_type omitted matches se_type = "default"
 # ------------------------------------------------------------------------------
-test_that("fetwfe se_type omitted matches se_type = 'default'", {
-	sim <- make_se_type_panel()
-	res_omit <- fetwfeWithSimulatedData(sim)
-	res_def <- fetwfeWithSimulatedData(sim, se_type = "default")
-	# Compared at the default tolerance (#541).
-	expect_equal(res_omit$att_se, res_def$att_se)
-	expect_equal(res_omit$catt_ses, res_def$catt_ses)
-	expect_equal(res_omit$att_hat, res_def$att_hat)
-	expect_equal(res_omit$catt_hats, res_def$catt_hats)
+test_that("fetwfeWithSimulatedData() se_type omitted matches se_type = 'default'", {
+	expect_se_type_omitted_matches_default(fetwfeWithSimulatedData)
+})
+
+test_that("fetwfe() se_type omitted matches se_type = 'default'", {
+	expect_se_type_omitted_matches_default(estimator_fit_with_sim(fetwfe))
 })
 
 # ------------------------------------------------------------------------------
@@ -1191,7 +1186,7 @@ test_that("fetwfe runs end-to-end with REML estimation + cluster SE", {
 
 	set.seed(20260519)
 	sim_coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 2,
 		density = 0.5,
@@ -1202,7 +1197,8 @@ test_that("fetwfe runs end-to-end with REML estimation + cluster SE", {
 		sim_coefs,
 		N = 150,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 20260519
 	)
 
 	# Crucially: leave sig_eps_sq / sig_eps_c_sq at NA so REML runs.
@@ -1235,8 +1231,8 @@ test_that("fetwfe runs end-to-end with REML estimation + cluster SE", {
 # ------------------------------------------------------------------------------
 test_that("fetwfe q >= 1 returns NA SE under both se_type values", {
 	sim <- make_se_type_panel()
-	res_def <- fetwfeWithSimulatedData(sim, q = 1.5, se_type = "default")
-	res_cls <- fetwfeWithSimulatedData(sim, q = 1.5, se_type = "cluster")
+	res_def <- fetwfeWithSimulatedData(sim, q = 1, se_type = "default")
+	res_cls <- fetwfeWithSimulatedData(sim, q = 1, se_type = "cluster")
 	expect_true(is.na(res_def$att_se))
 	expect_true(is.na(res_cls$att_se))
 })
@@ -1263,7 +1259,7 @@ test_that("fetwfe $se_type slot reflects the argument value", {
 test_that("fetwfe runs and gives sensible output with zero covariates", {
 	set.seed(2026)
 	sim_coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 0,
 		density = 0.5,
@@ -1274,7 +1270,8 @@ test_that("fetwfe runs and gives sensible output with zero covariates", {
 		sim_coefs,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = 2026
 	)
 
 	res <- fetwfeWithSimulatedData(sim_data)
@@ -1288,12 +1285,12 @@ test_that("fetwfe runs and gives sensible output with zero covariates", {
 	expect_s3_class(res$catt_df, "data.frame")
 	expect_true(all(
 		c(
-			"Cohort",
-			"Estimated TE",
-			"SE",
-			"ConfIntLow",
-			"ConfIntHigh",
-			"P_value",
+			"cohort",
+			"estimate",
+			"se",
+			"ci_low",
+			"ci_high",
+			"p_value",
 			"selected"
 		) %in%
 			colnames(res$catt_df)

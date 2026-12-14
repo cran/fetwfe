@@ -16,7 +16,7 @@ are auto-trimmed.}
 \item{...}{Unused.}
 }
 \value{
-\code{data} with \code{.fitted} and \code{.resid} columns appended.
+The aligned panel with \code{.fitted} and \code{.resid} columns appended.
 }
 \description{
 Same shape as \code{\link[=augment.fetwfe]{augment.fetwfe()}}, dispatched on class \code{"betwfe"}. \code{data}
@@ -25,9 +25,9 @@ are auto-trimmed; pass the same raw \code{pdata} you handed to \code{betwfe()}.
 }
 \examples{
 \dontrun{
-  sim <- simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5,
+  sim <- simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5,
                                eff_size = 2),
-                      N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+                      N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
   res <- betwfeWithSimulatedData(sim)
   broom::augment(res, data = sim$pdata)
 }

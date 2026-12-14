@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+
+<html>
+
+<head>
+
+<meta charset="utf-8" />
+<meta name="generator" content="pandoc" />
+<meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
+
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+
+
+<title>Coming from did or etwfe? Bringing your data into fetwfe</title>
+
+<script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
+// be compatible with the behavior of Pandoc < 2.8).
+document.addEventListener('DOMContentLoaded', function(e) {
+  var hs = document.querySelectorAll("div.section[class*='level'] > :first-child");
+  var i, h, a;
+  for (i = 0; i < hs.length; i++) {
+    h = hs[i];
+    if (!/^h[1-6]$/i.test(h.tagName)) continue;  // it should be a header h1-h6
+    a = h.attributes;
+    while (a.length > 0) h.removeAttribute(a[0].name);
+  }
+});
+</script>
+
+<style type="text/css">
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+span.underline{text-decoration: underline;}
+div.column{display: inline-block; vertical-align: top; width: 50%;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+</style>
+
+
+
+<style type="text/css">
+code {
+white-space: pre;
+}
+.sourceCode {
+overflow: visible;
+}
+</style>
+<style type="text/css" data-origin="pandoc">
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+{ counter-reset: source-line 0; }
+pre.numberSource code > span
+{ position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+{ content: counter(source-line);
+position: relative; left: -1em; text-align: right; vertical-align: baseline;
+border: none; display: inline-block;
+-webkit-touch-callout: none; -webkit-user-select: none;
+-khtml-user-select: none; -moz-user-select: none;
+-ms-user-select: none; user-select: none;
+padding: 0 4px; width: 4em;
+color: #aaaaaa;
+}
+pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa; padding-left: 4px; }
+div.sourceCode
+{ }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+code span.al { color: #ff0000; font-weight: bold; } 
+code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.at { color: #7d9029; } 
+code span.bn { color: #40a070; } 
+code span.bu { color: #008000; } 
+code span.cf { color: #007020; font-weight: bold; } 
+code span.ch { color: #4070a0; } 
+code span.cn { color: #880000; } 
+code span.co { color: #60a0b0; font-style: italic; } 
+code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.do { color: #ba2121; font-style: italic; } 
+code span.dt { color: #902000; } 
+code span.dv { color: #40a070; } 
+code span.er { color: #ff0000; font-weight: bold; } 
+code span.ex { } 
+code span.fl { color: #40a070; } 
+code span.fu { color: #06287e; } 
+code span.im { color: #008000; font-weight: bold; } 
+code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } 
+code span.kw { color: #007020; font-weight: bold; } 
+code span.op { color: #666666; } 
+code span.ot { color: #007020; } 
+code span.pp { color: #bc7a00; } 
+code span.sc { color: #4070a0; } 
+code span.ss { color: #bb6688; } 
+code span.st { color: #4070a0; } 
+code span.va { color: #19177c; } 
+code span.vs { color: #4070a0; } 
+code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } 
+</style>
+<script>
+// apply pandoc div.sourceCode style to pre.sourceCode instead
+(function() {
+  var sheets = document.styleSheets;
+  for (var i = 0; i < sheets.length; i++) {
+    if (sheets[i].ownerNode.dataset["origin"] !== "pandoc") continue;
+    try { var rules = sheets[i].cssRules; } catch (e) { continue; }
+    var j = 0;
+    while (j < rules.length) {
+      var rule = rules[j];
+      // check if there is a div.sourceCode rule
+      if (rule.type !== rule.STYLE_RULE || rule.selectorText !== "div.sourceCode") {
+        j++;
+        continue;
+      }
+      var style = rule.style.cssText;
+      // check if color or background-color is set
+      if (rule.style.color === '' && rule.style.backgroundColor === '') {
+        j++;
+        continue;
+      }
+      // replace div.sourceCode by a pre.sourceCode rule
+      sheets[i].deleteRule(j);
+      sheets[i].insertRule('pre.sourceCode{' + style + '}', j);
+    }
+  }
+})();
+</script>
+
+
+
+
+<style type="text/css">body {
+background-color: #fff;
+margin: 1em auto;
+max-width: 700px;
+overflow: visible;
+padding-left: 2em;
+padding-right: 2em;
+font-family: "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+font-size: 14px;
+line-height: 1.35;
+}
+#TOC {
+clear: both;
+margin: 0 0 10px 10px;
+padding: 4px;
+width: 400px;
+border: 1px solid #CCCCCC;
+border-radius: 5px;
+background-color: #f6f6f6;
+font-size: 13px;
+line-height: 1.3;
+}
+#TOC .toctitle {
+font-weight: bold;
+font-size: 15px;
+margin-left: 5px;
+}
+#TOC ul {
+padding-left: 40px;
+margin-left: -1.5em;
+margin-top: 5px;
+margin-bottom: 5px;
+}
+#TOC ul ul {
+margin-left: -2em;
+}
+#TOC li {
+line-height: 16px;
+}
+table {
+margin: 1em auto;
+border-width: 1px;
+border-color: #DDDDDD;
+border-style: outset;
+border-collapse: collapse;
+}
+table th {
+border-width: 2px;
+padding: 5px;
+border-style: inset;
+}
+table td {
+border-width: 1px;
+border-style: inset;
+line-height: 18px;
+padding: 5px 5px;
+}
+table, table th, table td {
+border-left-style: none;
+border-right-style: none;
+}
+table thead, table tr.even {
+background-color: #f7f7f7;
+}
+p {
+margin: 0.5em 0;
+}
+blockquote {
+background-color: #f6f6f6;
+padding: 0.25em 0.75em;
+}
+hr {
+border-style: solid;
+border: none;
+border-top: 1px solid #777;
+margin: 28px 0;
+}
+dl {
+margin-left: 0;
+}
+dl dd {
+margin-bottom: 13px;
+margin-left: 13px;
+}
+dl dt {
+font-weight: bold;
+}
+ul {
+margin-top: 0;
+}
+ul li {
+list-style: circle outside;
+}
+ul ul {
+margin-bottom: 0;
+}
+pre, code {
+background-color: #f7f7f7;
+border-radius: 3px;
+color: #333;
+white-space: pre-wrap; 
+}
+pre {
+border-radius: 3px;
+margin: 5px 0px 10px 0px;
+padding: 10px;
+}
+pre:not([class]) {
+background-color: #f7f7f7;
+}
+code {
+font-family: Consolas, Monaco, 'Courier New', monospace;
+font-size: 85%;
+}
+p > code, li > code {
+padding: 2px 0px;
+}
+div.figure {
+text-align: center;
+}
+img {
+background-color: #FFFFFF;
+padding: 2px;
+border: 1px solid #DDDDDD;
+border-radius: 3px;
+border: 1px solid #CCCCCC;
+margin: 0 5px;
+}
+h1 {
+margin-top: 0;
+font-size: 35px;
+line-height: 40px;
+}
+h2 {
+border-bottom: 4px solid #f7f7f7;
+padding-top: 10px;
+padding-bottom: 2px;
+font-size: 145%;
+}
+h3 {
+border-bottom: 2px solid #f7f7f7;
+padding-top: 10px;
+font-size: 120%;
+}
+h4 {
+border-bottom: 1px solid #f7f7f7;
+margin-left: 8px;
+font-size: 105%;
+}
+h5, h6 {
+border-bottom: 1px solid #ccc;
+font-size: 105%;
+}
+a {
+color: #0033dd;
+text-decoration: none;
+}
+a:hover {
+color: #6666ff; }
+a:visited {
+color: #800080; }
+a:visited:hover {
+color: #BB00BB; }
+a[href^="http:"] {
+text-decoration: underline; }
+a[href^="https:"] {
+text-decoration: underline; }
+
+code > span.kw { color: #555; font-weight: bold; } 
+code > span.dt { color: #902000; } 
+code > span.dv { color: #40a070; } 
+code > span.bn { color: #d14; } 
+code > span.fl { color: #d14; } 
+code > span.ch { color: #d14; } 
+code > span.st { color: #d14; } 
+code > span.co { color: #888888; font-style: italic; } 
+code > span.ot { color: #007020; } 
+code > span.al { color: #ff0000; font-weight: bold; } 
+code > span.fu { color: #900; font-weight: bold; } 
+code > span.er { color: #a61717; background-color: #e3d2d2; } 
+</style>
+
+
+
+
+</head>
+
+<body>
+
+
+
+
+<h1 class="title toc-ignore">Coming from did or etwfe? Bringing your
+data into fetwfe</h1>
+
+
+<div id="TOC">
+<ul>
+<li><a href="#from-did" id="toc-from-did">From <code>did</code></a></li>
+<li><a href="#from-etwfe" id="toc-from-etwfe">From
+<code>etwfe</code></a></li>
+<li><a href="#what-fetwfe-adds" id="toc-what-fetwfe-adds">What
+<code>fetwfe</code> adds</a></li>
+<li><a href="#references" id="toc-references">References</a></li>
+</ul>
+</div>
+
+<p>The two most widely used R packages for difference-in-differences
+with staggered adoptions are <a href="https://bcallaway11.github.io/did/"><strong><code>did</code></strong></a>,
+implementing Callaway and Sant’Anna (2021), and <a href="https://grantmcdermott.com/etwfe/"><strong><code>etwfe</code></strong></a>,
+implemented by Grant McDermott from Wooldridge (2021). If your panel is
+already set up for either package, <code>fetwfe</code> ships one-line
+converters so you can try the fused estimator without reshaping your
+data:</p>
+<ul>
+<li><code>attgtToFetwfeDf()</code> for a panel formatted for
+<code>did::att_gt()</code>.</li>
+<li><code>etwfeToFetwfeDf()</code> for a panel formatted for
+<code>etwfe::etwfe()</code>.</li>
+</ul>
+<p>Both functions take a long panel along with the column names you
+already use. Each returns a data frame with the <code>time_var</code>,
+<code>unit_var</code>, <code>treatment</code>, and <code>response</code>
+columns that <code>fetwfe()</code> expects. Under the hood, they build
+the absorbing treatment indicator, drop units already treated in the
+first period, and rename the columns for you.</p>
+<p>(The runnable examples below use the <code>did</code> package’s
+<code>mpdta</code> dataset. Install <code>did</code> if you’d like to
+reproduce them.)</p>
+<div id="from-did" class="section level2">
+<h2>From <code>did</code></h2>
+<p><code>did::att_gt()</code> identifies a panel by its outcome
+<code>yname</code>, time <code>tname</code>, unit <code>idname</code>,
+and <strong>first-treated cohort</strong> <code>gname</code>, using
+<code>0</code> for never-treated units. Let’s look at the classic
+<code>mpdta</code> dataset, which tracks county-level teen employment
+and the minimum wage:</p>
+<div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">library</span>(did)</span>
+<span id="cb1-2"><a href="#cb1-2" tabindex="-1"></a><span class="co">#&gt; Warning: package &#39;did&#39; was built under R version 4.5.2</span></span>
+<span id="cb1-3"><a href="#cb1-3" tabindex="-1"></a><span class="fu">data</span>(mpdta)</span>
+<span id="cb1-4"><a href="#cb1-4" tabindex="-1"></a><span class="fu">head</span>(mpdta[, <span class="fu">c</span>(<span class="st">&quot;countyreal&quot;</span>, <span class="st">&quot;year&quot;</span>, <span class="st">&quot;first.treat&quot;</span>, <span class="st">&quot;lemp&quot;</span>)])</span>
+<span id="cb1-5"><a href="#cb1-5" tabindex="-1"></a><span class="co">#&gt;     countyreal year first.treat     lemp</span></span>
+<span id="cb1-6"><a href="#cb1-6" tabindex="-1"></a><span class="co">#&gt; 866       8001 2003        2007 8.461469</span></span>
+<span id="cb1-7"><a href="#cb1-7" tabindex="-1"></a><span class="co">#&gt; 841       8001 2004        2007 8.336870</span></span>
+<span id="cb1-8"><a href="#cb1-8" tabindex="-1"></a><span class="co">#&gt; 842       8001 2005        2007 8.340217</span></span>
+<span id="cb1-9"><a href="#cb1-9" tabindex="-1"></a><span class="co">#&gt; 819       8001 2006        2007 8.378161</span></span>
+<span id="cb1-10"><a href="#cb1-10" tabindex="-1"></a><span class="co">#&gt; 827       8001 2007        2007 8.487352</span></span>
+<span id="cb1-11"><a href="#cb1-11" tabindex="-1"></a><span class="co">#&gt; 937       8019 2003        2007 4.997212</span></span></code></pre></div>
+<p>One line converts it, and then you fit <code>fetwfe()</code> as
+usual:</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="fu">library</span>(fetwfe)</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a></span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a>fdf <span class="ot">&lt;-</span> <span class="fu">attgtToFetwfeDf</span>(</span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a>    mpdta,</span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>    <span class="at">yname =</span> <span class="st">&quot;lemp&quot;</span>,</span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>    <span class="at">tname =</span> <span class="st">&quot;year&quot;</span>,</span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>    <span class="at">idname =</span> <span class="st">&quot;countyreal&quot;</span>,</span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>    <span class="at">gname =</span> <span class="st">&quot;first.treat&quot;</span></span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>)</span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a></span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>res <span class="ot">&lt;-</span> <span class="fu">fetwfe</span>(</span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a>    <span class="at">pdata =</span> fdf,</span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>    <span class="at">time_var =</span> <span class="st">&quot;time_var&quot;</span>,</span>
+<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>    <span class="at">unit_var =</span> <span class="st">&quot;unit_var&quot;</span>,</span>
+<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>    <span class="at">treatment =</span> <span class="st">&quot;treatment&quot;</span>,</span>
+<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>    <span class="at">response =</span> <span class="st">&quot;response&quot;</span></span>
+<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>)</span>
+<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a></span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a><span class="fu">round</span>(<span class="fu">c</span>(<span class="at">ATT =</span> res<span class="sc">$</span>att_hat, <span class="at">SE =</span> res<span class="sc">$</span>att_se), <span class="dv">4</span>)</span>
+<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a><span class="co">#&gt;     ATT      SE </span></span>
+<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a><span class="co">#&gt; -0.0413  0.0131</span></span></code></pre></div>
+</div>
+<div id="from-etwfe" class="section level2">
+<h2>From <code>etwfe</code></h2>
+<p><code>etwfe::etwfe()</code> works on the same long-panel shape, where
+you specify the outcome on the left-hand side of <code>fml</code>, the
+time column in <code>tvar</code>, the first-treated cohort in
+<code>gvar</code> (again <code>0</code> for never-treated units), and an
+optional unit identifier in <code>ivar</code> for unit fixed effects.
+The parallel converter <code>etwfeToFetwfeDf()</code> takes those four
+column names directly as <code>yvar</code>, <code>tvar</code>,
+<code>idvar</code>, and <code>gvar</code>. Since <code>mpdta</code> is
+already in that shape (<code>first.treat</code> is the cohort variable),
+it converts identically:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a>edf <span class="ot">&lt;-</span> <span class="fu">etwfeToFetwfeDf</span>(</span>
+<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>    mpdta,</span>
+<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>    <span class="at">yvar =</span> <span class="st">&quot;lemp&quot;</span>,</span>
+<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>    <span class="at">tvar =</span> <span class="st">&quot;year&quot;</span>,</span>
+<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>    <span class="at">idvar =</span> <span class="st">&quot;countyreal&quot;</span>,</span>
+<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a>    <span class="at">gvar =</span> <span class="st">&quot;first.treat&quot;</span></span>
+<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>)</span>
+<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a></span>
+<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a><span class="co"># Byte-identical to the fetwfe-ready panel from the did converter above:</span></span>
+<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a><span class="fu">identical</span>(edf, fdf)</span>
+<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a><span class="co">#&gt; [1] TRUE</span></span></code></pre></div>
+</div>
+<div id="what-fetwfe-adds" class="section level2">
+<h2>What <code>fetwfe</code> adds</h2>
+<p>Both <code>did</code> and <code>etwfe</code> return the full set of
+cohort-by-time (group-time) treatment effects. FETWFE starts from that
+same saturated extended two-way fixed effects model and adds two
+things:</p>
+<ul>
+<li>It <strong>fuses</strong> effects that are statistically similar
+across neighboring cohorts and time periods. That gives you a
+data-driven bias-variance trade-off—using fewer effective parameters
+when the data support pooling, while keeping heterogeneity when they
+don’t.</li>
+<li>It returns an <strong>overall ATT with asymptotically valid standard
+errors and confidence intervals after that selection</strong>, along
+with per-cohort and event-study breakdowns via
+<code>cohortStudy()</code> and <code>eventStudy()</code> and family-wise
+simultaneous confidence bands via <code>simultaneousCIs()</code>.</li>
+</ul>
+<p>So the converters let you keep your existing data pipeline and run
+the fused estimator alongside your <code>did</code> or
+<code>etwfe</code> results. For the full workflow, see
+<code>vignette(&quot;fetwfe&quot;, package = &quot;fetwfe&quot;)</code>. To read about
+choosing a fusion penalty, see
+<code>vignette(&quot;fusion_structure_vignette&quot;, package = &quot;fetwfe&quot;)</code>.</p>
+</div>
+<div id="references" class="section level2">
+<h2>References</h2>
+<ul>
+<li>Callaway, B. and Sant’Anna, P. H. C. (2021).
+Difference-in-Differences with multiple time periods. <em>Journal of
+Econometrics</em>, 225(2), 200–230.</li>
+<li>Wooldridge, J. M. (2021). Two-way fixed effects, the two-way Mundlak
+regression, and difference-in-differences estimators. SSRN Working Paper
+No. 3906345.</li>
+<li>Faletto, G. (2025). <em>Fused Extended Two-Way Fixed Effects for
+Difference-in-Differences with Staggered Adoptions</em>. <a href="https://arxiv.org/abs/2312.05985">arXiv:2312.05985</a>.</li>
+</ul>
+</div>
+
+
+
+<!-- code folding -->
+
+
+<!-- dynamically load mathjax for compatibility with self-contained -->
+<script>
+  (function () {
+    var script = document.createElement("script");
+    script.type = "text/javascript";
+    script.src  = "https://mathjax.rstudio.com/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML";
+    document.getElementsByTagName("head")[0].appendChild(script);
+  })();
+</script>
+
+</body>
+</html>

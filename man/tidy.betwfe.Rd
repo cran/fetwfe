@@ -11,12 +11,15 @@
 
 \item{conf.int}{Logical; include CI columns.}
 
-\item{conf.level}{Numeric in (0, 1); defaults to \code{1 - x$alpha}.}
+\item{conf.level}{Numeric in (0, 1); defaults to \code{1 - x$alpha}. Applies only
+to the overall-ATT row; the cohort rows pass through the fit-time
+\code{catt_df} bounds (reflecting the fit's \code{ci_type}) and are not recomputed
+at \code{conf.level} (#197). See \code{\link[=tidy.fetwfe]{tidy.fetwfe()}}.}
 
 \item{...}{Unused.}
 }
 \value{
-A data frame with \code{R + 1} rows.
+A data frame with \code{G + 1} rows.
 }
 \description{
 Like \code{\link[=tidy.fetwfe]{tidy.fetwfe()}} but for a BETWFE fit. Includes the \code{selected}
@@ -25,8 +28,8 @@ column reflecting BETWFE's bridge-penalized selection.
 \examples{
 \dontrun{
   res <- betwfeWithSimulatedData(
-    simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-                 N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+    simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+                 N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
   )
   broom::tidy(res)
 }

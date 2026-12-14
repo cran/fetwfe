@@ -22,7 +22,11 @@ betwfe(
   alpha = 0.05,
   add_ridge = FALSE,
   allow_no_never_treated = TRUE,
-  se_type = "default"
+  se_type = "default",
+  lambda_selection = "cv",
+  cv_folds = 10L,
+  cv_seed = NULL,
+  ci_type = c("simultaneous", "pointwise")
 )
 }
 \arguments{
@@ -32,7 +36,10 @@ observation of a unit at a time. Should contain columns as described below.}
 \item{time_var}{Character; the name of a single column containing a variable
 for the time period. This column is expected to contain integer values (for
 example, years). Recommended encodings for dates include format YYYY, YYYYMM,
-or YYYYMMDD, whichever is appropriate for your data.}
+or YYYYMMDD, whichever is appropriate for your data. The sorted distinct
+values are the panel's periods, and event time, the number of periods since
+a cohort's adoption, counts steps along them whatever the coding: under
+YYYYMM, 199012 to 199101 is one period.}
 
 \item{unit_var}{Character; the name of a single column containing a variable
 for each unit. This column is expected to contain character values (i.e. the
@@ -44,57 +51,83 @@ values, and in particular, should equal 0 if the unit was untreated at that
 time and 1 otherwise. Treatment should be an absorbing state; that is, if
 unit \code{i} is treated at time \code{t}, then it must also be treated at all times
 \code{t} + 1, ..., \code{T}. Any units treated in the first time period will be removed
-automatically. Please make sure yourself that at least some units remain
-untreated at the final time period ("never-treated units").}
+automatically. Under the default \code{allow_no_never_treated = TRUE}, a panel
+with no never-treated units is truncated with a warning, provided at least
+one treated cohort and two periods remain; with
+\code{allow_no_never_treated = FALSE} it is an error.}
 
 \item{response}{Character; the name of a single column containing the
 response for each unit at each time. The response must be an integer or
 numeric value.}
 
-\item{covs}{(Optional.) Character; a vector containing the names of the
-columns for covariates. All of these columns are expected to contain integer,
-numeric, or factor values, and any categorical values will be automatically
-encoded as binary indicators. If no covariates are provided, the treatment
-effect estimation will proceed, but it will only be valid under unconditional
-versions of the parallel trends and no anticipation assumptions. Default is c().}
+\item{covs}{(Optional.) Either a character vector containing the names of
+the columns for covariates (e.g., \code{covs = c("x1", "x2")}), or a one-sided
+formula (e.g., \code{covs = ~ x1 + x2}) -- the formula form mirrors the
+convention used by \code{did::att_gt(xformla = ...)}. Only additive bare
+variable names are supported in the formula form; for derived variables,
+compute them in the data frame first and pass via the character-vector
+form. All of these columns are expected to contain integer, numeric, or
+factor values, and any categorical values will be automatically encoded
+as binary indicators.
 
-\item{indep_counts}{(Optional.) Integer; a vector. If you have a sufficiently
-large number of units, you can optionally randomly split your data set in
-half (with \code{N} units in each data set). The data for half of the units should
-go in the \code{pdata} argument provided above. For the other \code{N} units, simply
-provide the counts for how many units appear in the untreated cohort plus
-each of the other \code{R} cohorts in this argument \code{indep_counts}. The benefit
-of doing this is that the standard error for the average treatment effect
-will be (asymptotically) exact instead of conservative. The length of
-\code{indep_counts} must equal 1 plus the number of treated cohorts in \code{pdata}.
-All entries of \code{indep_counts} must be strictly positive (if you are concerned
-that this might not work out, maybe your data set is on the small side and
-it's best to just leave your full data set in \code{pdata}). The sum of all the
-counts in \code{indep_counts} must match the total number of units in \code{pdata}.
-Default is NA (in which case conservative standard errors will be calculated
-if \code{q < 1}.)}
+After units treated in the first period are dropped, each covariate is
+replaced by each retained unit's value in the first time period (later-period
+values are ignored). A covariate is dropped with a warning if any retained
+unit has a missing value in the first period, or if all retained units share
+the same first-period value. For factor covariates, levels unused among
+retained units in the first period are dropped, the first remaining level
+(in \code{levels()} order) serves as the baseline, and each other remaining
+level becomes a binary indicator named \code{factor_level}. For \code{fetwfe()},
+\code{betwfe()}, and rank-deficient \code{etwfe(add_ridge = TRUE)} fits, estimates
+depend on the baseline (set it with \code{\link[stats:relevel]{stats::relevel()}} for unordered
+factors, or via \code{levels} in \code{\link[=factor]{factor()}}); unpenalized \code{etwfe()} and
+\code{twfeCovs()} fits (\code{add_ridge = FALSE}) are invariant to baseline choice.
+
+If no covariates are provided, the treatment effect
+estimation will proceed, but it will only be valid under unconditional
+versions of the parallel trends and no anticipation assumptions. Default
+is c().}
+
+\item{indep_counts}{(Optional.) Integer; a vector of cohort counts from a
+sample independent of \code{pdata}: the number of units in the untreated cohort,
+then in each treated cohort in adoption order. When supplied, the cohort
+probabilities that weight the overall ATT and the \code{\link[=eventStudy]{eventStudy()}} estimates
+come from these counts instead of from \code{pdata}.
+The counts describe the panel the estimator fits: units
+treated in the first period are dropped, and on a panel with no
+never-treated units the latest cohort becomes the untreated cohort (see
+\code{allow_no_never_treated}). So the length of \code{indep_counts} must equal 1 plus
+the number of treated cohorts that remain, all entries must be strictly
+positive, and the counts must sum to the number of units that remain. It is
+not needed for an exact standard error: the default standard error is
+already asymptotically exact (see \code{se_type}). Default is NA (cohort
+probabilities come from \code{pdata}).}
 
 \item{sig_eps_sq}{(Optional.) Numeric; the variance of the row-level IID
 noise assumed to apply to each observation. See Section 2 of Faletto (2025)
-for details. It is best to provide this variance if it is known (for example,
-if you are using simulated data). If this variance is unknown, this argument
-can be omitted, and the variance will be estimated by
-REML on the linear mixed-effects model \code{y ~ X + (1 | unit)} via
-\code{lme4::lmer} (Bates et al. 2015; Patterson & Thompson 1971). Default is NA.}
+for details. It is best to provide this variance and \code{sig_eps_c_sq} if both
+are known (for example, if you are using simulated data); if this variance
+is unknown, this argument can be omitted, and the variance will be estimated
+by REML on the linear mixed-effects model \code{y ~ X + (1 | unit)} via
+\code{lme4::lmer} (Bates et al. 2015; Patterson & Thompson 1971). When both
+variances are supplied, \code{sig_eps_sq} also sets the scale of the bridge
+penalty's grid (the response is divided by \code{sqrt(sig_eps_sq)} before the
+fit), so a value supplied in the wrong units can move the
+estimates, not only their standard errors. Default is NA.}
 
 \item{sig_eps_c_sq}{(Optional.) Numeric; the variance of the unit-level IID
 noise (random effects) assumed to apply to each observation. See Section 2 of
-Faletto (2025) for details. It is best to provide this variance if it is
-known (for example, if you are using simulated data). If this variance is
-unknown, this argument can be omitted, and the variance will be estimated
-by REML via \code{lme4::lmer} on the
+Faletto (2025) for details. It is best to provide this variance and
+\code{sig_eps_sq} if both are known (for example, if you are using simulated
+data); if this variance is unknown, this argument can be omitted, and the
+variance will be estimated by REML via \code{lme4::lmer} on the
 linear mixed-effects model \code{y ~ X + (1 | unit)} (Bates et al. 2015;
 Patterson & Thompson 1971). Default is NA.}
 
-\item{lambda.max}{(Optional.) Numeric. A penalty parameter \code{lambda} will be
-selected over a grid search by BIC in order to select a single model. The
+\item{lambda.max}{(Optional.) Numeric. Used only on the BIC route
+(\code{lambda_selection = "bic"}), which selects \code{lambda} by BIC over a grid. The
 largest \code{lambda} in the grid will be \code{lambda.max}. If no \code{lambda.max} is
-provided, one will be selected automatically. When \code{q <= 1}, the model
+provided, one will be selected automatically. The model
 will be sparse, and ideally all of the following are true at once: the
 smallest model (the one corresponding to \code{lambda.max}) selects close to 0
 features, the largest model (the one corresponding to \code{lambda.min}) selects
@@ -108,18 +141,18 @@ indicate that the range of \code{lambda} values was too narrow or coarse. You ca
 use the function outputs \code{lambda.max_model_size}, \code{lambda.min_model_size}, and
 \code{lambda_star_model_size} to try to assess this. Default is NA.}
 
-\item{lambda.min}{(Optional.) Numeric. The smallest \code{lambda} penalty
-parameter that will be considered. See the description of \code{lambda.max} for
-details. Default is NA.}
+\item{lambda.min}{(Optional.) Numeric. Used only on the BIC route: the
+smallest \code{lambda} penalty parameter considered. See the description of
+\code{lambda.max} for details. Default is NA.}
 
-\item{nlambda}{(Optional.) Integer. The total number of \code{lambda} penalty
-parameters that will be considered. See the description of \code{lambda.max} for
-details. Default is 100.}
+\item{nlambda}{(Optional.) Integer. Used only on the BIC route: the total
+number of \code{lambda} penalty parameters considered. See the description of
+\code{lambda.max} for details. Default is 100.}
 
 \item{q}{(Optional.) Numeric; determines what \code{L_q} penalty is used for the
 regularization. \code{q} = 1 is the lasso, and for 0 < \code{q} < 1, it is
-possible to get standard errors and confidence intervals. \code{q} = 2 is ridge
-regression. See Faletto (2025) for details. Default is 0.5.}
+possible to get standard errors and confidence intervals. Must be in \verb{(0, 1]}
+(\code{q > 1} is not currently supported). Default is 0.5.}
 
 \item{verbose}{Logical; if TRUE, more details on the progress of the function will
 be printed as the function executes. Default is FALSE.}
@@ -140,22 +173,86 @@ in the retained sub-panel --- with a warning naming the dropped periods. If
 behavior prior to version 1.5.6). The argument has no effect when the input
 already contains never-treated units. Default is \code{TRUE}.}
 
-\item{se_type}{Character; one of \code{"default"} (the package's
-Assumption-F1-based standard error from the paper) or \code{"cluster"}
-(an \emph{experimental} unit-clustered Liang-Zeger sandwich SE on the
-bridge-selected support; see the companion vignette \code{inference_vignette}
-for the formula, the assumptions, and the theory-pending caveat).
-\code{"cluster"} is only meaningful when \code{q < 1} (the bridge oracle property
-is required); for \code{q >= 1} the SE will be \code{NA} regardless of \code{se_type}.
+\item{se_type}{Character; one of \code{"default"}, \code{"conservative"}, or
+\code{"cluster"}. \code{"default"} returns the tight Gaussian variance
+\code{sqrt(att_var_1 + att_var_2)} with the paper's differences matrix \code{D_N}
+the identity on every coefficient block, since \code{betwfe()} applies the bridge
+penalty to the coefficients themselves. This is asymptotically exact for the
+package's default cohort sample-proportions estimator and for every standard
+outcome-free influence-function propensity-score estimator (multinomial
+logit, any GLM on \code{W | X}, kernel/series regression of \verb{1\{W = g\}} on \code{X})
+(shown in a revision of Faletto (2025) in preparation; see
+\code{vignette("inference_vignette")}).
+\code{"conservative"} returns the Cauchy-Schwarz upper bound, which arXiv v4 of
+Faletto (2025) proves for cohort weights estimated on the same data
+(Theorems 6.4(c) and C.1(h)); because \code{"default"} is exact for outcome-free estimators,
+\code{"conservative"} is only needed if the propensity-score estimator uses
+outcome residuals. Supplying \code{indep_counts} makes \code{"conservative"} give the same
+standard error as \code{"default"} (Theorem 6.4(b)).
+\code{"cluster"} is an \emph{experimental} unit-clustered Liang-Zeger sandwich
+SE on the bridge-selected support (see the companion vignette
+\code{inference_vignette} for details). \code{"cluster"} is only meaningful
+when \code{q < 1} (the bridge oracle property is required), and the SE is
+\code{NA} regardless of \code{se_type} whenever \code{calc_ses} is \code{FALSE} (see
+\code{att_se}). The default \code{"default"}
+was the conservative Cauchy-Schwarz formula in versions <= 1.11.7;
+v1.12.0 switched the default to the tight Gaussian variance.
 Default is \code{"default"}.}
+
+\item{lambda_selection}{Character; method for selecting the bridge
+penalty parameter \code{lambda}. Either \code{"cv"} (10-fold cross-validation
+on \code{cv.grpreg}; the v1.13.0+ default) or \code{"bic"} (BIC over the
+\code{grpreg} lambda grid; the prior default for v1.12.0 and earlier).
+\code{"cv"} is the default and recommended choice (on \code{betwfe()}, CV
+achieves higher CI coverage than BIC in moderate dimensions,
+and on \code{bacondecomp::divorce} BIC keeps 7 features where CV keeps 16).
+The default switched in v1.13.0 after severe bias under the prior BIC
+default (#164), traced in moderate dimensions to a BIC scoring bug
+(#590). See \code{inference_vignette} ("Choosing the bridge penalty
+parameter") for details.}
+
+\item{cv_folds}{Integer; number of folds for the CV path. Ignored when
+\code{lambda_selection = "bic"}. Default is 10.}
+
+\item{cv_seed}{Integer or \code{NULL}; the seed passed to \code{set.seed()} to draw
+the cross-validation folds. The folds are row-level: the draw is assigned
+to the rows unit by unit, with the units in an order computed from their
+data rather than from their IDs. So relabeling the units does not change
+which \code{lambda} cross-validation selects, except through REML's small
+dependence on unit order when the noise variances are estimated (#535). If
+supplied, must be within \verb{+/- .Machine$integer.max}. If \code{NULL} (the default),
+the seed defaults internally to \code{as.integer(N * T)}. Ignored when
+\code{lambda_selection = "bic"}.}
+
+\item{ci_type}{Character; one of \code{"simultaneous"} (default) or
+\code{"pointwise"}. Controls the confidence-interval bounds reported for the
+cohort-specific ATTs (in \code{catt_df}) and the event-study effects (from
+\code{\link[=eventStudy]{eventStudy()}}, shown by \code{print} / \code{summary} / \code{plot}, and surfaced by
+\code{\link[broom:tidy]{broom::tidy()}} on the fitted object and on the \code{\link[=eventStudy]{eventStudy()}} /
+\code{\link[=cohortStudy]{cohortStudy()}} outputs). \code{"simultaneous"} reports parametric simultaneous
+(family-wise, uniform) bands computed via \code{\link[=simultaneousCIs]{simultaneousCIs()}}: each
+family's band covers all of its effects jointly with probability
+\code{1 - alpha}, matching the default presentation of
+\code{did::aggte(cband = TRUE)}. \code{"pointwise"} reports per-effect Wald intervals
+(each covers its own effect with probability \code{1 - alpha}, no joint
+guarantee --- the behavior of versions <= 1.15.1). Both the interval
+bounds and the per-cohort p-values (\code{p_value}) follow \code{ci_type}: under
+\code{"simultaneous"} the \code{p_value} is the single-step multiplicity-adjusted
+p-value matching the band (Bonferroni under \code{se_type = "conservative"}
+without \code{indep_counts}), under \code{"pointwise"} the per-cohort Wald p-value
+(#200). The standard errors
+(\code{se}) and selection flags (\code{selected}) are the same under both settings,
+and the overall-ATT confidence interval (a single scalar) is unaffected.
+When standard errors are unavailable (\code{q = 1}, or a rank-deficient design)
+the bounds are \code{NA} under both settings. Default is \code{"simultaneous"}.}
 }
 \value{
 An object of class \code{betwfe} containing the following elements:
 \item{att_hat}{The
 estimated overall average treatment effect for a randomly selected treated
-unit.} \item{att_se}{If \code{q < 1}, a standard error for the ATT. If
-\code{indep_counts} was provided, this standard error is asymptotically exact; if
-not, it is asymptotically conservative. If \code{q >= 1}, this will be NA.}
+unit.} \item{att_se}{A standard error for the ATT (see \code{se_type}). \code{NA} when
+standard errors were not computed (\code{calc_ses} is \code{FALSE}), for example when
+\code{q = 1}.}
 \item{att_p_value}{A two-sided p-value for the overall ATT against the
 null \code{H_0: tau = 0}, computed as \verb{2 * pnorm(-|att_hat / att_se|)}. \code{NA} if
 \code{att_se} is zero or \code{NA} (e.g., under the bridge solver's selected-out
@@ -165,82 +262,135 @@ fallback).}
 coefficients (rather than on the fused restrictions used by FETWFE); under
 the bridge oracle property of Kock (2013), \code{att_selected = FALSE} is an
 analogous asymptotic statement that the truth is zero under a sparsity
-assumption different from the one Theorem 6.2 establishes for FETWFE. For
-ridge (\code{q = 2}) the bridge solver does not zero coefficients, so this will
-typically be \code{TRUE}.}
+assumption different from the one Theorem 6.2 establishes for FETWFE.}
 \item{catt_hats}{A named vector containing the estimated average treatment
-effects for each cohort.} \item{catt_ses}{If \code{q < 1}, a named vector
-containing the (asymptotically exact, non-conservative) standard errors for
-the estimated average treatment effects within each cohort.}
+effects for each cohort.} \item{catt_ses}{A vector containing the
+(asymptotically exact, non-conservative) standard errors for the estimated
+average treatment effects within each cohort, named by cohort when they were
+computed. \code{NA} when \code{calc_ses} is \code{FALSE}, for example when \code{q = 1}.}
 \item{cohort_probs}{A vector of the estimated probabilities of being in each
 cohort conditional on being treated, which was used in calculating \code{att_hat}.
 If \code{indep_counts} was provided, \code{cohort_probs} was calculated from that;
 otherwise, it was calculated from the counts of units in each treated
-cohort in \code{pdata}.} \item{catt_df}{A dataframe displaying the cohort names,
-average treatment effects, standard errors, \code{1 - alpha} confidence
-interval bounds, per-cohort p-values (\code{P_value}), and a \code{selected} logical
-flag (\code{TRUE} when the bridge penalty left the cohort's CATT nonzero). For
-selected-out cohorts (\code{selected = FALSE}), \code{P_value} is \code{NA}.}
+cohort in \code{pdata}.} \item{catt_df}{A data frame (with S3 class \code{c("catt_df", "data.frame")}) displaying the cohort names
+(\code{cohort}), average treatment effects (\code{estimate}), standard errors (\code{se}),
+\code{1 - alpha} confidence interval bounds (\code{ci_low}, \code{ci_high}), per-cohort
+p-values (\code{p_value}), and a \code{selected} logical flag (\code{TRUE} when the
+bridge penalty left the cohort's CATT nonzero). For selected-out cohorts
+(\code{selected = FALSE}), \code{p_value} is \code{NA}. The \code{catt_df} S3 class makes
+\code{[[} / \code{$} / \code{[} access on the pre-1.11.0 Title-Case column names
+(\code{Cohort}, \verb{Estimated TE}, \code{SE}, \code{ConfIntLow}, \code{ConfIntHigh}, \code{P_value})
+\code{stop()} with a migration message pointing to the new name. See
+\code{NEWS.md} for the rename table.}
 \item{beta_hat}{The full vector of estimated coefficients.}
 \item{treat_inds}{The indices of \code{beta_hat} corresponding to
 the treatment effects for each cohort at each time.}
 \item{treat_int_inds}{The indices of \code{beta_hat} corresponding to the
 interactions between the treatment effects for each cohort at each time and
-the covariates.} \item{sig_eps_sq}{Either the provided \code{sig_eps_sq} or
-the estimated one, if a value wasn't provided.} \item{sig_eps_c_sq}{Either
-the provided \code{sig_eps_c_sq} or the estimated one, if a value wasn't
-provided.} \item{lambda.max}{Either the provided \code{lambda.max} or the one
-that was used, if a value wasn't provided. (This is returned to help with
-getting a reasonable range of \code{lambda} values for grid search.)}
-\item{lambda.max_model_size}{The size of the selected model corresponding
-\code{lambda.max} (for \code{q <= 1}, this will be the smallest model size). As
-mentioned above, for \code{q <= 1} ideally this value is close to 0.}
+the covariates.} \item{sig_eps_sq}{The provided \code{sig_eps_sq} if both
+variances were provided, and otherwise the REML estimate.}
+\item{sig_eps_c_sq}{The provided \code{sig_eps_c_sq} if both variances were
+provided, and otherwise the REML estimate.}
+\item{lambda.max}{The largest \code{lambda} of the grid used, which
+is a supplied \code{lambda.max} only on the BIC route. (This is returned to help
+with getting a reasonable range of \code{lambda} values for grid search.)}
+\item{lambda.max_model_size}{The number of selected features (excluding the
+always-present intercept) at \code{lambda.max} (the smallest model).
+As mentioned above, ideally this value is close to 0.}
 \item{lambda.min}{Either the provided \code{lambda.min} or the one
 that was used, if a value wasn't provided.} \item{lambda.min_model_size}{The
-size of the selected model corresponding to \code{lambda.min} (for \code{q <= 1}, this
-will be the largest model size). As mentioned above, for \code{q <= 1} ideally
-this value is close to \code{p}.}\item{lambda_star}{The value of \code{lambda} chosen
-by BIC. If this value is close to \code{lambda.min} or \code{lambda.max}, that could
-suggest that the range of \code{lambda} values should be expanded.}
-\item{lambda_star_model_size}{The size of the model that was selected. If
-this value is close to \code{lambda.max_model_size} or \code{lambda.min_model_size},
-That could suggest that the range of \code{lambda} values should be expanded.}
+number of selected features (excluding the always-present intercept) at
+\code{lambda.min} (the largest model). As mentioned above,
+ideally this value is close to \code{p}.}\item{lambda_star}{The value of \code{lambda} chosen
+by the method recorded in \code{lambda_selection}. If this value is close to
+\code{lambda.min} or \code{lambda.max}, that could suggest that the range of
+\code{lambda} values should be expanded.}
+\item{lambda_star_model_size}{The number of selected features (excluding the
+always-present intercept) in the chosen model. If this value is close to
+\code{lambda.max_model_size} or \code{lambda.min_model_size}, that could suggest that
+the range of \code{lambda} values should be expanded.}
+\item{lambda_selection}{Character scalar; either \code{"cv"} or \code{"bic"}.
+Mirrors the \code{lambda_selection} argument the user passed.}
+\item{cv_folds}{Integer scalar; the \code{cv_folds} value used when
+\code{lambda_selection = "cv"}, \code{NA_integer_} when \code{lambda_selection = "bic"}.}
+\item{cv_seed}{Integer scalar; the seed actually fed to \code{set.seed()}
+to draw the cross-validation folds. Defaults to
+\code{as.integer(N * T)} when the user did not pass a seed. \code{NA_integer_}
+when \code{lambda_selection = "bic"}.}
+\item{ci_type}{Character scalar; the \code{ci_type} argument the user passed (\code{"simultaneous"} or \code{"pointwise"}), controlling whether the reported \code{catt_df} / \code{eventStudy()} confidence-interval bounds are simultaneous (family-wise) or pointwise.}
+\item{catt_band_applied}{Logical scalar; \code{TRUE} when the fit-time cohort-family simultaneous band was computed and written into \code{catt_df}, and \code{FALSE} otherwise --- including when \code{ci_type = "pointwise"}, when standard errors were unavailable, and when the band construction degraded. It records only whether the band was applied: it does not imply the band is wider than the pointwise interval (they coincide when fewer than two effects have positive variance) and does not imply the band is informative (a degenerate fit can carry an all-zero band with \code{TRUE}).}
 \item{X_ints}{The design matrix created containing all
 interactions, time and cohort dummies, etc.} \item{y}{The vector of
-responses, containing \code{nrow(X_ints)} entries.} \item{X_final}{The design
-matrix after applying the change in coordinates to fit the model and also
-multiplying on the left by the square root inverse of the estimated
-covariance matrix for each unit.} \item{y_final}{The final response after
-multiplying on the left by the square root inverse of the estimated
-covariance matrix for each unit.} \item{N}{The final number of units that
+responses, containing \code{nrow(X_ints)} entries.}
+\item{X_final}{The GLS-whitened design matrix \code{X_ints}.}
+\item{y_final}{The GLS-whitened response \code{y}, with \code{p} zeros appended for
+the ridge penalty when \code{add_ridge} is \code{TRUE}.}
+\item{N}{The final number of units that
 were in the  data set used for estimation (after any units may have been
 removed because they were treated in the first time period).} \item{T}{The
-number of time periods in the final data set.} \item{R}{The final number of
-treated cohorts that appear in the final data set.} \item{d}{The final number
-of covariates that appear in the final data set (after any covariates may
-have been removed because they contained missing values or all contained the
-same value for every unit).} \item{p}{The final number of columns in the full
+number of time periods in the final data set.} \item{G}{The final number of
+treated cohorts that appear in the final data set.} \item{R}{Deprecated alias
+for \code{G}, retained for backward compatibility; populated with the same
+value. Use \code{G}. Will be removed in a future release.} \item{d}{The final
+number of covariate columns used in estimation, counting expanded factor
+indicators (for example, a numeric covariate plus a three-level factor
+contributes \code{d = 3}), after dropping any covariate column that has a missing
+value in the first time period for at least one retained unit or takes the
+same first-period value for every retained unit.} \item{p}{The final number of columns in the full
 set of covariates used to estimate the model.}
 \item{y_mean}{Numeric scalar; mean of the original (pre-centering) response.
-Stored so downstream methods (\code{augment()}, \code{predict()}) can return fitted
-values on the original-response scale.}
+Stored so \code{augment()} can return fitted values on the original-response
+scale.}
 \item{response_col_name}{Character scalar; the response column name in
 the original \code{pdata}. Consumed by \code{augment.betwfe()}.}
 \item{time_var, unit_var, treatment}{Character scalars; the corresponding
 arguments the user passed. Consumed by \code{augment.betwfe()} when auto-aligning
 a user-supplied panel to the fitted design.}
-\item{covs}{Character vector; the original \code{covs} argument (pre-factor-
-expansion). Consumed by \code{augment.betwfe()}.}
+\item{covs}{Character vector; the original \code{covs} argument (before factor
+expansion).}
 \item{alpha}{The alpha level used for confidence intervals.}
 \item{calc_ses}{Logical indicating whether standard errors were calculated.}
 \item{cohort_probs_overall}{A vector of the estimated cohort probabilities
 on the overall sample (treated and untreated), used in computing the
 variance of the overall ATT.}
 \item{indep_counts_used}{Logical scalar; \code{TRUE} if a valid \code{indep_counts}
-argument was provided and used for asymptotically-exact ATT inference,
+argument was provided, so the cohort probabilities came from it, and
 \code{FALSE} otherwise.}
 \item{se_type}{Character scalar; the \code{se_type} argument the user passed
-(\code{"default"} or \code{"cluster"}).}
+(\code{"default"}, \code{"conservative"}, or \code{"cluster"}).}
+\item{internal}{A list containing internal outputs that are typically
+not needed for interpretation, packaged here for parity with
+\code{fetwfe()} so downstream consumers can use a single canonical
+access path across all four estimator classes (#144). The first
+five sub-slots (\code{X_ints}, \code{y}, \code{X_final}, \code{y_final}, \code{calc_ses})
+are also duplicated at top level for backward compat;
+\code{variance_components} and \code{first_year} live only under
+\verb{$internal}:
+\describe{
+\item{X_ints}{The design matrix containing all interactions,
+time and cohort dummies, etc. Same value as top-level \code{X_ints}.}
+\item{y}{The vector of responses. Same as top-level \code{y}.}
+\item{X_final}{Same as top-level \code{X_final}.}
+\item{y_final}{The transformed response vector. Same as top-level
+\code{y_final}.}
+\item{calc_ses}{Logical indicating whether standard errors were
+calculated. Same as top-level \code{calc_ses}.}
+\item{variance_components}{A list exposing the two variance pieces
+(\code{att_var_1}, \code{att_var_2}) plus package-notation counterparts
+(\code{V_1}, \code{V_2}), the unit-scaled variance estimators
+(\code{tilde_v_N}, \code{tilde_v_N_C}, \code{tilde_v_N_C_pi_hat},
+\code{tilde_v_N_C_pi_hat_cons}, \code{tilde_v_N_cons}), and the \code{NT}-scaled
+\code{hat_v_N = T * tilde_v_N}. The Wald CI is
+\verb{[hat_T_N +- qnorm(1-alpha/2) * sqrt(tilde_v_N / N)]} (equivalently
+\code{sqrt(hat_v_N / (N * T))}, Section 6.3 of Faletto 2025). New in
+v1.12.0 (issue #141 + #146).}
+\item{first_year}{Integer or numeric scalar; the first (earliest)
+\code{time_var} value in the panel after \code{idCohorts()} processing.
+Consumed by \code{eventStudy()} to map \code{cohort_probs}' cohort labels
+(treatment-start years) to 1-based panel-time-index offsets when
+the labels are integer-coercible. New in v1.13.3 (issue #174).}
+}
+}
 }
 \description{
 Implementation of extended two-way fixed effects with a bridge
@@ -248,49 +398,53 @@ penalty. Estimates overall ATT as well as CATT (cohort average treatment
 effects on the treated units).
 }
 \examples{
-library(bacondecomp)
+# `bacondecomp` (which supplies the `castle` data) and `lme4` (which the
+# default fit uses to estimate the variance components) are Suggests-only
+# dependencies, so guard the example on both.
+if (requireNamespace("bacondecomp", quietly = TRUE) &&
+    requireNamespace("lme4", quietly = TRUE)) {
+  library(bacondecomp)
 
-data(castle)
+  data(castle)
 
-# Response: the log homicide rate. Treatment: `cdl` records the share of
-# the year the castle-doctrine law was in effect, so `cdl > 0` gives the
-# absorbing 0/1 treatment indicator. No `covs`: castle's smallest
-# adoption cohorts contain a single state, so the design is
-# rank-deficient once any covariate is added.
-castle$l_homicide <- log(castle$homicide)
-castle$treated <- as.integer(castle$cdl > 0)
+  # Response: the log homicide rate. Treatment: `cdl` records the share of
+  # the year the castle-doctrine law was in effect, so `cdl > 0` gives the
+  # absorbing 0/1 treatment indicator.
+  castle$l_homicide <- log(castle$homicide)
+  castle$treated <- as.integer(castle$cdl > 0)
 
-# On this panel betwfe's bridge penalty selects every cohort out, so the
-# estimated ATT and cohort effects below are all zero.
-res <- betwfe(
-    pdata = castle,
-    time_var = "year",
-    unit_var = "state",
-    treatment = "treated",
-    response = "l_homicide",
-    verbose = TRUE)
+  # On this panel betwfe's bridge penalty selects every cohort out, so the
+  # estimates and intervals below are all zero.
+  res <- betwfe(
+      pdata = castle,
+      time_var = "year",
+      unit_var = "state",
+      treatment = "treated",
+      response = "l_homicide",
+      verbose = TRUE)
 
-# Average treatment effect on the treated units (in percentage point
-# units)
-100 * res$att_hat
+  # Average treatment effect on the treated units (x 100: log points,
+  # approx. percent)
+  print(100 * res$att_hat)
 
-# Conservative 95\% confidence interval for ATT (in percentage point units)
+  # 95\% confidence interval for ATT (x 100: log points, approx. percent)
 
-low_att <- 100 * (res$att_hat - qnorm(1 - 0.05 / 2) * res$att_se)
-high_att <- 100 * (res$att_hat + qnorm(1 - 0.05 / 2) * res$att_se)
+  low_att <- 100 * (res$att_hat - qnorm(1 - 0.05 / 2) * res$att_se)
+  high_att <- 100 * (res$att_hat + qnorm(1 - 0.05 / 2) * res$att_se)
 
-c(low_att, high_att)
+  print(c(low_att, high_att))
 
-# Cohort average treatment effects and confidence intervals (in percentage
-# point units)
+  # Cohort average treatment effects and confidence intervals (x 100: log
+  # points, approx. percent)
 
-catt_df_pct <- res$catt_df
-catt_df_pct[["Estimated TE"]] <- 100 * catt_df_pct[["Estimated TE"]]
-catt_df_pct[["SE"]] <- 100 * catt_df_pct[["SE"]]
-catt_df_pct[["ConfIntLow"]] <- 100 * catt_df_pct[["ConfIntLow"]]
-catt_df_pct[["ConfIntHigh"]] <- 100 * catt_df_pct[["ConfIntHigh"]]
+  catt_df_pct <- res$catt_df
+  catt_df_pct[["estimate"]] <- 100 * catt_df_pct[["estimate"]]
+  catt_df_pct[["se"]] <- 100 * catt_df_pct[["se"]]
+  catt_df_pct[["ci_low"]] <- 100 * catt_df_pct[["ci_low"]]
+  catt_df_pct[["ci_high"]] <- 100 * catt_df_pct[["ci_high"]]
 
-catt_df_pct
+  catt_df_pct
+}
 }
 \references{
 Faletto, G (2025). Fused Extended Two-Way Fixed Effects for
@@ -301,6 +455,10 @@ Difference-in-Differences with Staggered Adoptions.
 Bates, D., Maechler, M., Bolker, B., & Walker, S. (2015). Fitting
 Linear Mixed-Effects Models Using lme4. \emph{Journal of Statistical
 Software}, 67(1), 1-48. \doi{10.18637/jss.v067.i01}.
+
+Kock, A. B. (2013). Oracle Efficient Variable Selection in Random and
+Fixed Effects Panel Data Models. \emph{Econometric Theory}, 29(1),
+115-152.
 
 Patterson, H. D., & Thompson, R. (1971). Recovery of inter-block
 information when block sizes are unequal. \emph{Biometrika}, 58(3),

@@ -18,7 +18,7 @@ compute_p <- function(T, R, d) {
 # ------------------------------------------------------------------------------
 test_that("genCoefs returns expected output structure", {
 	res <- genCoefs(
-		R = 5,
+		G = 5,
 		T = 30,
 		d = 12,
 		density = 0.1,
@@ -56,7 +56,7 @@ test_that("genCoefs returns beta of correct length", {
 	d <- 12
 	expected_length <- compute_p(T, R, d)
 
-	res <- genCoefs(R = R, T = T, d = d, density = 0.1, eff_size = 2)
+	res <- genCoefs(G = R, T = T, d = d, density = 0.1, eff_size = 2)
 	expect_equal(length(res$beta), expected_length)
 })
 
@@ -65,7 +65,7 @@ test_that("genCoefs returns beta of correct length", {
 # ------------------------------------------------------------------------------
 test_that("genCoefs is reproducible with the same seed", {
 	res1 <- genCoefs(
-		R = 5,
+		G = 5,
 		T = 30,
 		density = 0.1,
 		eff_size = 2,
@@ -74,7 +74,7 @@ test_that("genCoefs is reproducible with the same seed", {
 	)
 
 	res2 <- genCoefs(
-		R = 5,
+		G = 5,
 		T = 30,
 		density = 0.1,
 		eff_size = 2,
@@ -93,18 +93,21 @@ test_that("beta from genCoefs is a valid input for simulateData", {
 	R <- 5
 	T <- 30
 	d <- 12
-	res_coefs <- genCoefs(R = R, T = T, d = d, density = 0.1, eff_size = 2)
+	res_coefs <- genCoefs(G = R, T = T, d = d, density = 0.1, eff_size = 2)
 
 	N <- 120
 	sig_eps_sq <- 5
 	sig_eps_c_sq <- 5
 
 	# Use res_coefs$beta as the beta argument for simulateData().
+	# coefs built without a seed: draw from the ambient RNG (seed = NA, #250);
+	# this test only checks structure/dimensions, not values.
 	sim_data <- res_coefs |>
 		simulateData(
 			N = N,
 			sig_eps_sq = sig_eps_sq,
-			sig_eps_c_sq = sig_eps_c_sq
+			sig_eps_c_sq = sig_eps_c_sq,
+			seed = NA
 		)
 
 	expect_type(sim_data, "list")
@@ -137,7 +140,7 @@ test_that("simulateData and fetwfe work when d = 0", {
 
 	# Generate coefficients with no covariates using genCoefs.
 	coefs <- genCoefs(
-		R = R_val,
+		G = R_val,
 		T = T_val,
 		density = 0.1,
 		eff_size = 2,
@@ -151,6 +154,7 @@ test_that("simulateData and fetwfe work when d = 0", {
 			N = N,
 			sig_eps_sq = sig_eps_sq,
 			sig_eps_c_sq = sig_eps_c_sq,
+			seed = 123
 		)
 
 	# Check that cov_names is empty since d = 0.
@@ -174,49 +178,82 @@ test_that("simulateData and fetwfe work when d = 0", {
 })
 
 
-test_that("genCoefs errors when T < 3", {
+# T = 2 is now supported (down to the 2x2 case, #251); only T < 2 is rejected.
+# The historical (G = 5, T = 2) case still errors, but on the `G <= T - 1`
+# check (G = 5 > 1), not the T floor.
+test_that("genCoefs errors when T < 2", {
 	expect_error(
-		genCoefs(R = 5, T = 2, density = 0.1, eff_size = 2, d = 12),
-		regexp = "T must be a numeric value greater than or equal to 3"
+		genCoefs(G = 1, T = 1, density = 0.1, eff_size = 2, d = 12),
+		regexp = "T must be a numeric value greater than or equal to 2"
 	)
 })
 
-test_that("genCoefs errors when R < 2", {
-	expect_error(
-		genCoefs(R = 1, T = 30, density = 0.1, eff_size = 2, d = 12),
-		regexp = "R must be a numeric value greater than or equal to 2"
+test_that("genCoefs accepts T = 2 (2x2) at G = 1", {
+	coefs <- genCoefs(
+		G = 1,
+		T = 2,
+		density = 0.5,
+		eff_size = 2,
+		d = 2,
+		seed = 1
 	)
+	expect_s3_class(coefs, "FETWFE_coefs")
+	expect_equal(coefs$G, 1)
+	expect_equal(coefs$T, 2)
+})
+
+test_that("genCoefs generates a single-cohort (G = 1) coefficient vector", {
+	coefs <- genCoefs(G = 1, T = 30, density = 0.1, eff_size = 2, d = 12)
+	expect_s3_class(coefs, "FETWFE_coefs")
+	expect_equal(coefs$G, 1)
+	# With a single treated cohort getTes() returns exactly one cohort effect,
+	# and the overall ATT equals that lone cohort's effect.
+	tes <- getTes(coefs)
+	expect_length(tes$actual_cohort_tes, 1L)
+	expect_equal(tes$att_true, tes$actual_cohort_tes[1])
 })
 
 test_that("genCoefs errors when R > T - 1", {
-	# For example, if T = 30 then R must be <= 29.
+	# For example, if T = 30 then G must be <= 29.
 	expect_error(
-		genCoefs(R = 30, T = 30, density = 0.1, eff_size = 2, d = 12),
-		regexp = "R must be less than or equal to T - 1"
+		genCoefs(G = 30, T = 30, density = 0.1, eff_size = 2, d = 12),
+		regexp = "G must be less than or equal to T - 1"
 	)
 })
 
 test_that("genCoefs errors when d is negative", {
 	expect_error(
-		genCoefs(R = 5, T = 30, density = 0.1, eff_size = 2, d = -1),
+		genCoefs(G = 5, T = 30, density = 0.1, eff_size = 2, d = -1),
 		regexp = "d must be a non-negative numeric value"
 	)
 })
 
-test_that("genCoefs errors when density is not between 0 and 1", {
+test_that("genCoefs errors when density is outside (0, 1]", {
 	expect_error(
-		genCoefs(R = 5, T = 30, density = -0.1, eff_size = 2, d = 12),
+		genCoefs(G = 5, T = 30, density = -0.1, eff_size = 2, d = 12),
 		regexp = "density must be"
 	)
 	expect_error(
-		genCoefs(R = 5, T = 30, density = 1.1, eff_size = 2, d = 12),
+		genCoefs(G = 5, T = 30, density = 0, eff_size = 2, d = 12),
+		regexp = "density must be"
+	)
+	expect_error(
+		genCoefs(G = 5, T = 30, density = 1.1, eff_size = 2, d = 12),
 		regexp = "density must be"
 	)
 })
 
+test_that("genCoefs accepts density = 1 (fully dense, non-sparse truth)", {
+	expect_no_error(
+		res <- genCoefs(G = 5, T = 30, density = 1, eff_size = 2, d = 12)
+	)
+	# density = 1 means every entry of the initial theta vector is nonzero
+	expect_true(all(res$theta != 0))
+})
+
 test_that("genCoefs errors when eff_size is not numeric", {
 	expect_error(
-		genCoefs(R = 5, T = 30, density = 0.1, eff_size = "2", d = 12),
+		genCoefs(G = 5, T = 30, density = 0.1, eff_size = "2", d = 12),
 		regexp = "eff_size must be a numeric value"
 	)
 })
@@ -227,7 +264,7 @@ test_that("genCoefs errors when eff_size is not numeric", {
 # ------------------------------------------------------------------------------
 test_that("print.FETWFE_coefs summarizes instead of dumping (#84 item 13)", {
 	coefs <- genCoefs(
-		R = 2,
+		G = 2,
 		T = 5,
 		d = 2,
 		density = 0.5,
@@ -238,11 +275,11 @@ test_that("print.FETWFE_coefs summarizes instead of dumping (#84 item 13)", {
 
 	out <- capture.output(print(coefs))
 
-	# Brief: 3 cat() calls => 3 lines.
-	expect_lt(length(out), 5)
+	# Brief: 4 cat() calls => 4 lines (added fusion_structure line in #237).
+	expect_lt(length(out), 6)
 
 	# Names the dimensions.
-	expect_true(any(grepl("R = 2", out)))
+	expect_true(any(grepl("G = 2", out)))
 	expect_true(any(grepl("T = 5", out)))
 	expect_true(any(grepl("d = 2", out)))
 
@@ -259,7 +296,7 @@ test_that("print.FETWFE_coefs summarizes instead of dumping (#84 item 13)", {
 
 test_that("print.FETWFE_coefs handles seed = NULL cleanly (#84 item 13)", {
 	# genCoefs has seed = NULL as the default.
-	coefs <- genCoefs(R = 2, T = 5, d = 2, density = 0.5, eff_size = 4)
+	coefs <- genCoefs(G = 2, T = 5, d = 2, density = 0.5, eff_size = 4)
 	expect_s3_class(coefs, "FETWFE_coefs")
 	expect_null(coefs$seed)
 

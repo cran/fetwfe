@@ -2,12 +2,12 @@
 % Please edit documentation in R/gen_data.R
 \name{simulateDataCore}
 \alias{simulateDataCore}
-\title{Generate Random Panel Data for FETWFE Simulations}
+\title{Generate Random Panel Data for FETWFE Simulations (core)}
 \usage{
 simulateDataCore(
   N,
   T,
-  R,
+  G = NULL,
   d,
   sig_eps_sq,
   sig_eps_c_sq,
@@ -15,15 +15,23 @@ simulateDataCore(
   seed = NULL,
   gen_ints = FALSE,
   distribution = "gaussian",
-  guarantee_rank_condition = FALSE
+  guarantee_rank_condition = FALSE,
+  assignment_type = "marginal",
+  assignment_coefs = NULL,
+  R = NULL
 )
 }
 \arguments{
-\item{N}{Integer. Number of units in the panel.}
+\item{N}{Integer. Number of units in the panel. Units are allocated among
+the \code{G + 1} groups by a retry that is bounded at 1,000,000 attempts; an
+\code{N} at or very near the smallest admissible size (\code{G + 1}, or
+\code{(G + 1) * (d + 1)} when \code{guarantee_rank_condition = TRUE}) can exhaust
+that budget and error rather than returning. Raising \code{N} is the fix, and
+the error says so.}
 
 \item{T}{Integer. Number of time periods.}
 
-\item{R}{Integer. Number of treated cohorts (with treatment starting in periods 2 to T).}
+\item{G}{Integer. Number of treated cohorts (with treatment starting in periods 2 to T).}
 
 \item{d}{Integer. Number of time-invariant covariates.}
 
@@ -37,27 +45,46 @@ random effects).}
 on the value of \code{gen_ints}:
 \itemize{
 \item If \code{gen_ints = TRUE} and \code{d > 0}, the expected length is
-\eqn{p = R + (T-1) + d + dR + d(T-1) + num\_treats + num\_treats \times d}, where
-\eqn{num\_treats = T \times R - \frac{R(R+1)}{2}}.
+\eqn{p = G + (T-1) + d + dG + d(T-1) + \mathit{num\_treats} + \mathit{num\_treats} \times d}{p = G + (T-1) + d + dG + d(T-1) + num_treats + num_treats * d}, where
+\eqn{\mathit{num\_treats} = T \times G - \frac{G(G+1)}{2}}{num_treats = T * G - G(G+1)/2}.
 \item If \code{gen_ints = TRUE} and \code{d = 0}, the expected length is
-\eqn{p = R + (T-1) + num\_treats}.
+\eqn{p = G + (T-1) + \mathit{num\_treats}}{p = G + (T-1) + num_treats}.
 \item If \code{gen_ints = FALSE}, the expected length is
-\eqn{p = R + (T-1) + d + num\_treats}.
+\eqn{p = G + (T-1) + d + \mathit{num\_treats}}{p = G + (T-1) + d + num_treats}.
 }}
 
-\item{seed}{(Optional) Integer. Seed for reproducibility.}
+\item{seed}{(Optional) Integer. Seed for reproducibility. If supplied, must
+be within \code{+/- .Machine$integer.max}.}
 
 \item{gen_ints}{Logical. If \code{TRUE}, generate the full design matrix with interactions;
 if \code{FALSE} (the default), generate a design matrix without any interaction terms.}
 
 \item{distribution}{Character. Distribution to generate covariates.
 Defaults to \code{"gaussian"}. If set to \code{"uniform"}, covariates are drawn uniformly
-from \eqn{[-\sqrt{3}, \sqrt{3}]}.}
+from \eqn{[-\sqrt{3}, \sqrt{3}]}{[-sqrt(3), sqrt(3)]}. To obtain a matching ground truth from
+\code{\link{getTes}}, pass the same \code{distribution} value there.}
 
 \item{guarantee_rank_condition}{(Optional). Logical. If TRUE, the returned
 data set is guaranteed to have at least \code{d + 1} units per cohort, which is
 necessary for the final design matrix to have full column rank. Default is
-FALSE, in which case no such condition is enforced.}
+FALSE, in which case only \verb{>= 1} unit per cohort is required -- this permits
+small cohorts and therefore high-dimensional (\code{p > NT}) panels, which
+\code{fetwfe()} fits in its regularized regime.}
+
+\item{assignment_type}{Character. One of \code{"marginal"} (default),
+\code{"multinomial"}, or \code{"ordered"}. Selects the cohort-assignment
+DGP. \code{"marginal"} preserves the pre-1.14.0 behavior. The
+non-marginal types require a non-NULL \code{assignment_coefs} argument
+(typically pulled from a \code{FETWFE_coefs} object built with the
+matching \code{assignment_type}).}
+
+\item{assignment_coefs}{Optional list returned by
+\code{.gen_assignment_coefs()} (an internal helper). Required when
+\code{assignment_type != "marginal"}.}
+
+\item{R}{Deprecated. The former name for \code{G}; still accepted with a
+deprecation warning, and will be removed in a future release. Use
+\code{G}.}
 }
 \value{
 An object of class \code{"FETWFE_simulated"}, which is a list containing:
@@ -65,7 +92,7 @@ An object of class \code{"FETWFE_simulated"}, which is a list containing:
 \item{pdata}{A dataframe containing generated data that can be passed to \code{fetwfe()}.}
 \item{X}{The design matrix. When \code{gen_ints = TRUE}, \eqn{X} has \eqn{p} columns with
 interactions; when \code{gen_ints = FALSE}, \eqn{X} has no interactions.}
-\item{y}{A numeric vector of length \eqn{N \times T} containing the generated responses.}
+\item{y}{A numeric vector of length \eqn{N \times T}{N * T} containing the generated responses.}
 \item{covs}{A character vector containing the names of the generated features (if \eqn{d > 0}),
 or simply an empty vector (if \eqn{d = 0})}
 \item{time_var}{The name of the time variable in pdata}
@@ -76,13 +103,16 @@ or simply an empty vector (if \eqn{d = 0})}
 \item{first_inds}{A vector of indices indicating the first treatment effect for each treated
 cohort.}
 \item{N_UNTREATED}{The number of never-treated units.}
-\item{assignments}{A vector of counts (of length \eqn{R+1}) indicating how many units fall into
-the never-treated group and each of the \eqn{R} treated cohorts.}
+\item{assignments}{A vector of counts (of length \eqn{G+1}) indicating how many units fall into
+the never-treated group and each of the \eqn{G} treated cohorts.}
 \item{indep_counts}{Independent cohort assignments (for auxiliary purposes).}
 \item{p}{The number of columns in the design matrix \eqn{X}.}
 \item{N}{Number of units.}
 \item{T}{Number of time periods.}
-\item{R}{Number of treated cohorts.}
+\item{G}{Number of treated cohorts.}
+\item{R}{Deprecated alias for \code{G}, retained for backward
+compatibility; populated with the same value. Use \code{G}. Will be
+removed in a future release.}
 \item{d}{Number of covariates.}
 \item{sig_eps_sq}{The idiosyncratic noise variance.}
 \item{sig_eps_c_sq}{The unit-level noise variance.}
@@ -91,14 +121,14 @@ the never-treated group and each of the \eqn{R} treated cohorts.}
 \description{
 Generates a random panel data set for simulation studies of the fused extended two-way fixed
 effects (FETWFE) estimator. The function creates a balanced panel with \eqn{N} units over \eqn{T}
-time periods, assigns treatment status across \eqn{R} treated cohorts (with equal marginal
+time periods, assigns treatment status across \eqn{G} treated cohorts (with equal marginal
 probabilities for treatment and non-treatment), and constructs a design matrix along with the
 corresponding outcome. When \code{gen_ints = TRUE} the full design matrix is returned (including
 interactions between covariates and fixed effects and treatment indicators). When
 \code{gen_ints = FALSE} the design matrix is generated in a simpler format (with no interactions)
 as expected by \code{fetwfe()}. Moreover, the covariates are generated according to the
 specified \code{distribution}: by default, covariates are drawn from a normal distribution;
-if \code{distribution = "uniform"}, they are drawn uniformly from \eqn{[-\sqrt{3}, \sqrt{3}]}.
+if \code{distribution = "uniform"}, they are drawn uniformly from \eqn{[-\sqrt{3}, \sqrt{3}]}{[-sqrt(3), sqrt(3)]}.
 
 When \eqn{d = 0} (i.e. no covariates), no covariate-related columns or interactions are
 generated.
@@ -116,7 +146,7 @@ and treatment indicators.
 
 The argument \code{distribution} controls the generation of covariates. For
 \code{"gaussian"}, covariates are drawn from \code{rnorm}; for \code{"uniform"},
-they are drawn from \code{runif} on the interval \eqn{[-\sqrt{3}, \sqrt{3}]}.
+they are drawn from \code{runif} on the interval \eqn{[-\sqrt{3}, \sqrt{3}]}{[-sqrt(3), sqrt(3)]}.
 
 When \eqn{d = 0} (i.e. no covariates), the function omits any covariate-related columns
 and their interactions.
@@ -126,21 +156,21 @@ and their interactions.
   # Set simulation parameters
   N <- 100           # Number of units in the panel
   T <- 5             # Number of time periods
-  R <- 3             # Number of treated cohorts
+  G <- 3             # Number of treated cohorts
   d <- 2             # Number of time-invariant covariates
   sig_eps_sq <- 1    # Variance of observation-level noise
   sig_eps_c_sq <- 0.5  # Variance of unit-level random effects
 
   # Generate coefficient vector using genCoefsCore()
   # (Here, density controls sparsity and eff_size scales nonzero entries)
-  coefs_core <- genCoefsCore(R = R, T = T, d = d, density = 0.2, eff_size = 2, seed = 123)
+  coefs_core <- genCoefsCore(G = G, T = T, d = d, density = 0.2, eff_size = 2, seed = 123)
 
   # Now simulate the data. Setting gen_ints = TRUE generates the full design
-  matrix with interactions.
+  # matrix with interactions.
   sim_data <- simulateDataCore(
     N = N,
     T = T,
-    R = R,
+    G = G,
     d = d,
     sig_eps_sq = sig_eps_sq,
     sig_eps_c_sq = sig_eps_c_sq,

@@ -11,6 +11,31 @@
 #' @importFrom generics tidy glance augment
 NULL
 
+#' @title Validate a `conf.level` argument
+#' @description Checks that `conf.level` is a single finite number strictly inside
+#'   `(0, 1)`, erroring with an actionable message otherwise. Shared by the broom
+#'   `tidy()` methods, which expose `conf.level` as a user-facing argument.
+#' @param conf.level The confidence level to validate.
+#' @return `invisible(NULL)`, called for the side effect of erroring on bad input.
+#' @keywords internal
+#' @noRd
+.validate_conf_level <- function(conf.level) {
+	if (
+		!is.numeric(conf.level) ||
+			length(conf.level) != 1L ||
+			!is.finite(conf.level) ||
+			conf.level <= 0 ||
+			conf.level >= 1
+	) {
+		stop(
+			"`conf.level` must be a single number in (0, 1); got ",
+			deparse(conf.level),
+			call. = FALSE
+		)
+	}
+	invisible(NULL)
+}
+
 #-------------------------------------------------------------------------------
 # Internal helpers
 #-------------------------------------------------------------------------------
@@ -18,19 +43,28 @@ NULL
 #' @title Assemble a broom-style tidy data frame from an estimator output
 #'
 #' @description
-#' Shared implementation behind `tidy.fetwfe()` / `tidy.etwfe()` /
+#' Shared implementation behind `tidy.fetwfe()` / `tidy.fetwfe_etwfe()` /
 #' `tidy.betwfe()`. Builds a data frame with row 1 = overall ATT and rows
-#' 2..(R+1) = per-cohort CATTs, sorted by ascending cohort label. Columns
+#' 2..(G+1) = per-cohort CATTs, sorted by ascending cohort label. Columns
 #' follow broom conventions: `term`, `estimate`, `std.error`, `statistic`,
 #' `p.value`, and (when `conf.int = TRUE`) `conf.low` / `conf.high`. When
 #' `include_selected = TRUE` (FETWFE / BETWFE), a logical `selected` column
-#' is appended carrying the per-row selection status.
+#' is appended carrying the per-row selection status. The cohort-row CI
+#' columns pass through the fit's `catt_df` bounds (reflecting `ci_type`,
+#' #197); the overall-ATT row's CI is the scalar Wald interval at `conf.level`.
+#' The cohort-row `p.value` likewise follows `ci_type` (the single-step
+#' multiplicity-adjusted p under `"simultaneous"`, the Wald p under
+#' `"pointwise"`; #200), while `statistic` stays the raw Wald z
+#' (`estimate / std.error`) --- so under the simultaneous default `p.value`
+#' is the adjusted dual of the band rather than `2 * pnorm(-|statistic|)`.
 #'
-#' @param x A fitted object of class `"fetwfe"`, `"etwfe"`, or `"betwfe"`.
+#' @param x A fitted object of class `"fetwfe"`, `"fetwfe_etwfe"`, or `"betwfe"`.
 #' @param conf.int Logical; include `conf.low` / `conf.high` columns.
-#' @param conf.level Numeric in (0, 1); confidence level for the CI columns.
+#' @param conf.level Numeric in (0, 1); confidence level for the overall-ATT
+#'   row's CI only (the cohort rows pass through the fit-time `catt_df`
+#'   bounds).
 #' @param include_selected Logical; include the `selected` column.
-#' @return A data frame with `R + 1` rows.
+#' @return A data frame with `G + 1` rows.
 #' @keywords internal
 #' @noRd
 .tidy_estimator_output <- function(
@@ -40,9 +74,7 @@ NULL
 	include_selected = inherits(x, c("fetwfe", "betwfe"))
 ) {
 	.check_for_tidy(x)
-	stopifnot(conf.level > 0, conf.level < 1)
-
-	z <- stats::qnorm(1 - (1 - conf.level) / 2)
+	.validate_conf_level(conf.level)
 
 	att_term <- "ATT"
 	att_estimate <- x$att_hat
@@ -59,21 +91,21 @@ NULL
 	# See R/class_helpers.R::.truncate_catt for the rationale.
 	catt <- catt[
 		order(
-			suppressWarnings(as.numeric(catt$Cohort)),
-			catt$Cohort
+			suppressWarnings(as.numeric(catt$cohort)),
+			catt$cohort
 		),
 		,
 		drop = FALSE
 	]
-	cohort_terms <- paste0("Cohort ", catt$Cohort)
-	cohort_estimates <- catt[["Estimated TE"]]
-	cohort_ses <- catt$SE
+	cohort_terms <- paste0("Cohort ", catt$cohort)
+	cohort_estimates <- catt[["estimate"]]
+	cohort_ses <- catt$se
 	cohort_statistics <- ifelse(
 		!is.na(cohort_ses) & cohort_ses > 0,
 		cohort_estimates / cohort_ses,
 		NA_real_
 	)
-	cohort_pvalues <- catt$P_value
+	cohort_pvalues <- catt$p_value
 
 	out <- data.frame(
 		term = c(att_term, cohort_terms),
@@ -85,10 +117,24 @@ NULL
 	)
 
 	if (conf.int) {
-		att_lo <- att_estimate - z * att_se
-		att_hi <- att_estimate + z * att_se
-		cohort_lo <- cohort_estimates - z * cohort_ses
-		cohort_hi <- cohort_estimates + z * cohort_ses
+		# Overall-ATT row (K = 1) stays the scalar Wald interval at
+		# `conf.level` (pointwise == simultaneous for a scalar). Shared with
+		# the print/summary paths via `.att_wald_ci()` (#439) -- note the
+		# semantic join: those two callers pass the fit-time `alpha`, this one
+		# passes `1 - conf.level` from the user's argument. Same arithmetic,
+		# two different notions of "the level".
+		att_ci <- .att_wald_ci(att_estimate, att_se, 1 - conf.level)
+		att_lo <- att_ci[1]
+		att_hi <- att_ci[2]
+		# Cohort rows pass through `catt_df`'s stored bounds (#197, Option B),
+		# so they reflect the fit's `ci_type` (simultaneous by default). `catt`
+		# is the SAME post-sort frame `cohort_estimates` / `cohort_ses` came
+		# from, so `catt$ci_low` / `catt$ci_high` are already in `cohort_terms`
+		# order. This is a pass-through SIMPLIFICATION, not a pointwise
+		# recompute: `conf.level` no longer governs the cohort-row CI columns
+		# (they carry the fit-time alpha + ci_type); see the roxygen note.
+		cohort_lo <- catt$ci_low
+		cohort_hi <- catt$ci_high
 		out$conf.low <- c(att_lo, cohort_lo)
 		out$conf.high <- c(att_hi, cohort_hi)
 	}
@@ -115,11 +161,15 @@ NULL
 		nobs = x$N * x$T,
 		n_units = x$N,
 		n_periods = x$T,
-		n_cohorts = x$R,
+		n_cohorts = x$G,
 		n_covs = x$d,
 		n_features = x$p,
 		lambda_star = x$lambda_star,
 		lambda_star_model_size = x$lambda_star_model_size,
+		# v1.13.0 (#164): lambda-selection method.
+		lambda_selection = x$lambda_selection,
+		cv_folds = x$cv_folds,
+		cv_seed = x$cv_seed,
 		sig_eps_sq = x$sig_eps_sq,
 		sig_eps_c_sq = x$sig_eps_c_sq,
 		alpha = x$alpha,
@@ -138,7 +188,7 @@ NULL
 		nobs = x$N * x$T,
 		n_units = x$N,
 		n_periods = x$T,
-		n_cohorts = x$R,
+		n_cohorts = x$G,
 		n_covs = x$d,
 		n_features = x$p,
 		sig_eps_sq = x$sig_eps_sq,
@@ -153,9 +203,10 @@ NULL
 #' @title Class-dispatched access to the fitted design matrix
 #'
 #' @description
-#' `fetwfe` wraps its design matrix in a nested `$internal` sublist
-#' (`x$internal$X_ints`), while `etwfe` and `betwfe` put it at the top level
-#' (`x$X_ints`). This helper hides that asymmetry from `augment()`.
+#' `fetwfe` keeps its design matrix only in a nested `$internal` sublist
+#' (`x$internal$X_ints`), while `fetwfe_etwfe`, `betwfe` and `twfeCovs` also keep a
+#' copy at the top level (`x$X_ints`), which this helper reads for them. It
+#' hides that asymmetry from its callers.
 #' @keywords internal
 #' @noRd
 .get_X_ints <- function(x) {
@@ -169,16 +220,9 @@ NULL
 #' @title Shared augment implementation for fetwfe / etwfe / betwfe
 #'
 #' @description
-#' Computes `.fitted = X %*% beta_hat + x$y_mean` and
-#' `.resid = data[[x$response_col_name]] - .fitted`, then column-binds to
-#' the (possibly auto-trimmed) panel. If `nrow(data) != nrow(X_ints)`, the
-#' method calls the package's internal cohort-identification routine on
-#' `data` using the `time_var` / `unit_var` / `treatment` / `covs` slots
-#' stashed at fit time, which drops units treated in the first time
-#' period (their treatment effect is unidentifiable). The returned data
-#' frame therefore corresponds to the panel the estimator actually fit
-#' on — broom's `augment.lm` convention of returning the model frame
-#' rather than the user's input.
+#' Shared implementation behind [augment.fetwfe()], [augment.fetwfe_etwfe()],
+#' and [augment.betwfe()]; see [augment.fetwfe()] for the fitted-value formula
+#' and auto-alignment contract.
 #' @keywords internal
 #' @noRd
 .augment_estimator_output <- function(x, data, ...) {
@@ -211,9 +255,14 @@ NULL
 
 	X <- .get_X_ints(x)
 
-	# The four metadata slots are needed both for auto-trim (idCohorts) and
-	# for sorting `data` into X_ints' row order. Validate them up front.
-	needed_slots <- c("time_var", "unit_var", "treatment", "covs")
+	# These metadata slots are needed both for auto-trim (idCohorts) and for
+	# sorting `data` into X_ints' row order. Validate them up front. `covs` is
+	# NOT required: the body never consumes it, and the C8 validator allows
+	# `covs = NULL`, which this list would otherwise reject spuriously. Note a
+	# covariate-free (d = 0) fit from the shipped entry points stores
+	# `character(0)`, not `NULL`, so it was already accepted; the slot only goes
+	# `NULL` on a hand-built or legacy object. (#403)
+	needed_slots <- c("time_var", "unit_var", "treatment")
 	missing_slots <- needed_slots[
 		vapply(needed_slots, function(s) is.null(x[[s]]), logical(1))
 	]
@@ -290,7 +339,10 @@ NULL
 		)
 	}
 
-	fitted_centered <- as.vector(X %*% beta)
+	# Under compound-symmetric GLS whitening (paper eq. g.def / opt.prob),
+	# Omega^{-1/2} 1 = c * 1, so subtracting sum(colMeans(X) * beta) gives
+	# the zero-mean-residual intercept for both GLS and OLS fits.
+	fitted_centered <- as.vector(X %*% beta) - sum(colMeans(X) * beta)
 	.fitted <- fitted_centered + y_mean
 	.resid <- y_obs - .fitted
 
@@ -309,24 +361,38 @@ NULL
 #' treated cohort, sorted by ascending cohort label. Standard error,
 #' z-statistic, and p-value reflect the value of `se_type` used at fit time
 #' (model-based by default, cluster-robust under `se_type = "cluster"`).
-#' Cohorts that the bridge penalty zeroed out (`selected = FALSE`) carry
-#' `NA` for `std.error` / `statistic` / `p.value`.
+#' On a fit with standard errors (`calc_ses` is `TRUE`), a cohort that the
+#' bridge penalty zeroed out (`selected = FALSE`) carries `0` for `std.error`
+#' and `NA` for `statistic` and `p.value`. On a fit without them, every
+#' cohort's `std.error` is `NA`.
+#'
+#' The cohort-row `conf.low` / `conf.high` columns pass through the fit's
+#' stored `catt_df` bounds, so they reflect the fit's `ci_type` (#197):
+#' simultaneous (family-wise) by default, or pointwise when the fit used
+#' `ci_type = "pointwise"`. They are NOT recomputed from `conf.level` (see the
+#' `conf.level` note). The overall-ATT row (row 1) is a scalar, so its CI is
+#' the pointwise Wald interval at `conf.level` (pointwise == simultaneous for a
+#' single effect).
 #'
 #' @param x An object of class `"fetwfe"` returned by [fetwfe()].
 #' @param conf.int Logical. If `TRUE` (default), `conf.low` and `conf.high`
 #'   columns are included.
-#' @param conf.level Numeric in (0, 1). Confidence level for the CI columns.
-#'   Defaults to `1 - x$alpha` (faithful to the alpha used at fit time;
-#'   deviates from `broom::tidy.lm`'s `0.95` default by design).
+#' @param conf.level Numeric in (0, 1). Applies only to the overall-ATT row
+#'   (row 1), whose CI is recomputed at this level; defaults to `1 - x$alpha`
+#'   (faithful to the alpha used at fit time; deviates from `broom::tidy.lm`'s
+#'   `0.95` default by design). The cohort rows pass through the fit-time
+#'   `catt_df` bounds (reflecting the fit's `ci_type` and the fit-time alpha)
+#'   and are NOT recomputed at `conf.level` (#197) --- mirroring
+#'   [tidy.cohortStudy()]'s stored-bounds behavior.
 #' @param ... Unused; present for S3 compatibility.
-#' @return A data frame with `R + 1` rows and columns `term`, `estimate`,
+#' @return A data frame with `G + 1` rows and columns `term`, `estimate`,
 #'   `std.error`, `statistic`, `p.value`, optionally `conf.low` /
 #'   `conf.high`, and `selected` (logical).
 #' @examples
 #' \dontrun{
 #'   res <- fetwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::tidy(res)
 #' }
@@ -345,21 +411,58 @@ tidy.fetwfe <- function(
 #' Like [tidy.fetwfe()] but for an ETWFE fit. Has no `selected` column
 #' (ETWFE does no regularized selection).
 #'
-#' @param x An object of class `"etwfe"` returned by [etwfe()].
+#' @param x An object of class `"fetwfe_etwfe"` returned by [etwfe()].
 #' @param conf.int Logical; include CI columns.
-#' @param conf.level Numeric in (0, 1); defaults to `1 - x$alpha`.
+#' @param conf.level Numeric in (0, 1); defaults to `1 - x$alpha`. Applies only
+#'   to the overall-ATT row; the cohort rows pass through the fit-time
+#'   `catt_df` bounds (reflecting the fit's `ci_type`) and are not recomputed
+#'   at `conf.level` (#197). See [tidy.fetwfe()].
 #' @param ... Unused.
-#' @return A data frame with `R + 1` rows.
+#' @return A data frame with `G + 1` rows.
 #' @examples
 #' \dontrun{
 #'   res <- etwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::tidy(res)
 #' }
 #' @export
-tidy.etwfe <- function(
+tidy.fetwfe_etwfe <- function(
+	x,
+	conf.int = TRUE,
+	conf.level = 1 - x$alpha,
+	...
+) {
+	.tidy_estimator_output(x, conf.int, conf.level, include_selected = FALSE)
+}
+
+#' Tidy a `twfeCovs` fitted object
+#'
+#' Like [tidy.fetwfe_etwfe()] but for a TWFE-with-covariates fit. Has no `selected`
+#' column (`twfeCovs` is pure OLS and does no regularized selection).
+#' `twfeCovs` estimates one pooled effect per cohort, so the returned frame
+#' has the same `G + 1` rows (overall ATT in row 1, then one row per cohort)
+#' as the sibling estimators.
+#'
+#' @param x An object of class `"twfeCovs"` returned by [twfeCovs()].
+#' @param conf.int Logical; include CI columns.
+#' @param conf.level Numeric in (0, 1); defaults to `1 - x$alpha`. Applies only
+#'   to the overall-ATT row; the cohort rows pass through the fit-time
+#'   `catt_df` bounds (reflecting the fit's `ci_type`) and are not recomputed
+#'   at `conf.level` (#197). See [tidy.fetwfe()].
+#' @param ... Unused.
+#' @return A data frame with `G + 1` rows.
+#' @examples
+#' \dontrun{
+#'   res <- twfeCovsWithSimulatedData(
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
+#'   )
+#'   broom::tidy(res)
+#' }
+#' @export
+tidy.twfeCovs <- function(
 	x,
 	conf.int = TRUE,
 	conf.level = 1 - x$alpha,
@@ -375,14 +478,17 @@ tidy.etwfe <- function(
 #'
 #' @param x An object of class `"betwfe"` returned by [betwfe()].
 #' @param conf.int Logical; include CI columns.
-#' @param conf.level Numeric in (0, 1); defaults to `1 - x$alpha`.
+#' @param conf.level Numeric in (0, 1); defaults to `1 - x$alpha`. Applies only
+#'   to the overall-ATT row; the cohort rows pass through the fit-time
+#'   `catt_df` bounds (reflecting the fit's `ci_type`) and are not recomputed
+#'   at `conf.level` (#197). See [tidy.fetwfe()].
 #' @param ... Unused.
-#' @return A data frame with `R + 1` rows.
+#' @return A data frame with `G + 1` rows.
 #' @examples
 #' \dontrun{
 #'   res <- betwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::tidy(res)
 #' }
@@ -400,25 +506,29 @@ tidy.betwfe <- function(
 #'
 #' Returns a `broom`-style tidy data frame for the output of
 #' [eventStudy()]. Renames existing columns to broom conventions
-#' (`se` → `std.error`, `p_value` → `p.value`) and adds a `term`
+#' (`se` -> `std.error`, `p_value` -> `p.value`) and adds a `term`
 #' column (`"e<event_time>"`) plus a `statistic` column
-#' (`estimate / std.error`) so the schema matches `tidy.<estimator>()`
+#' (`estimate / std.error`) so the schema matches a fit's `tidy()`
 #' for downstream `bind_rows()` consumers.
 #'
-#' The `eventStudy()` output stores Wald CIs at the alpha passed at
-#' computation time. When `conf.int = TRUE` (the default), `conf.low` /
-#' `conf.high` are recomputed from `estimate` and `std.error` at the
-#' supplied `conf.level`, which can therefore differ from the
-#' computation-time alpha. When `conf.int = FALSE`, the CI columns are
-#' omitted.
+#' The `eventStudy()` output stores its confidence-interval bounds (`ci_low` /
+#' `ci_high`), which reflect the `ci_type` used in [eventStudy()] (#197):
+#' simultaneous (family-wise, uniform) by default, or pointwise when
+#' `ci_type = "pointwise"`. When `conf.int = TRUE` (the default), `conf.low` /
+#' `conf.high` PASS THROUGH those stored bounds rather than recomputing from
+#' `estimate +/- z * se` --- so the tidied event-study CIs agree with
+#' `print` / `summary` / `plot` and with [simultaneousCIs()] under the default.
+#' When `conf.int = FALSE`, the CI columns are omitted.
 #'
 #' @param x An object of class `"eventStudy"` returned by
 #'   [eventStudy()].
 #' @param conf.int Logical; include `conf.low` / `conf.high` columns.
-#' @param conf.level Numeric in (0, 1). Confidence level for the CI
-#'   columns; defaults to `0.95` (`eventStudy()` does not store the
-#'   alpha it was called with, so there is no fitted-object value to
-#'   default to).
+#' @param conf.level Numeric in (0, 1). Retained for `broom`-convention parity
+#'   (default `0.95`) but no longer recomputes the event-study CIs: as of
+#'   version 1.16.0 (#197) the `conf.low` / `conf.high` columns pass through the
+#'   `eventStudy` object's stored `ci_low` / `ci_high` (reflecting the
+#'   `ci_type` used in [eventStudy()]). To change the confidence level, recompute `eventStudy(fit,
+#'   alpha = ...)` at the desired alpha first.
 #' @param ... Unused.
 #' @return A data frame with one row per event-time and columns `term`,
 #'   `event_time`, `n_cohorts`, `estimate`, `std.error`, `statistic`,
@@ -426,8 +536,8 @@ tidy.betwfe <- function(
 #' @examples
 #' \dontrun{
 #'   res <- fetwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::tidy(eventStudy(res))
 #' }
@@ -438,7 +548,33 @@ tidy.eventStudy <- function(
 	conf.level = 0.95,
 	...
 ) {
-	stopifnot(conf.level > 0, conf.level < 1)
+	.validate_conf_level(conf.level)
+	# Guard against a user-mutated `eventStudy` frame that's missing a
+	# required column: localizes the error message rather than the cryptic
+	# "arguments imply differing number of rows" from `data.frame()` when
+	# `x$<col>` returns NULL on an absent column. Parallels the guard added
+	# to `tidy.cohortStudy()` in PR #150. The CI columns `ci_low` / `ci_high`
+	# ARE required now (#197, Option B): the method passes them through
+	# rather than recomputing from `estimate +/- z * se`.
+	required <- c(
+		"event_time",
+		"n_cohorts",
+		"estimate",
+		"se",
+		"ci_low",
+		"ci_high",
+		"p_value"
+	)
+	missing_cols <- setdiff(required, names(x))
+	if (length(missing_cols) > 0L) {
+		stop(
+			"tidy.eventStudy(): input is missing required columns: ",
+			paste(missing_cols, collapse = ", "),
+			". If you have mutated the `eventStudy` object, restore the ",
+			"original data frame; otherwise please file an issue.",
+			call. = FALSE
+		)
+	}
 	statistic <- ifelse(
 		!is.na(x$se) & x$se > 0,
 		x$estimate / x$se,
@@ -455,9 +591,169 @@ tidy.eventStudy <- function(
 		stringsAsFactors = FALSE
 	)
 	if (conf.int) {
-		z <- stats::qnorm(1 - (1 - conf.level) / 2)
-		out$conf.low <- x$estimate - z * x$se
-		out$conf.high <- x$estimate + z * x$se
+		# Pass through the eventStudy object's stored bounds (#197, Option B).
+		# This is a SIMPLIFICATION of the prior `estimate +/- z * se` recompute;
+		# `conf.level` no longer governs these columns (see the roxygen note).
+		out$conf.low <- x$ci_low
+		out$conf.high <- x$ci_high
+	}
+	out
+}
+
+#' Tidy a `cohortStudy` object
+#'
+#' Returns a `broom`-style tidy data frame for the output of
+#' [cohortStudy()]. Renames the snake_case columns of `catt_df` to broom
+#' conventions (`se` -> `std.error`, `p_value` -> `p.value`,
+#' `ci_low` / `ci_high` -> `conf.low` / `conf.high`) and adds a `term`
+#' column (`"cohort_<cohort label>"`) plus a `statistic` column
+#' (`estimate / std.error`) so the schema matches `tidy.eventStudy()`
+#' for downstream `bind_rows()` consumers. When the input carries a
+#' `selected` column (`fetwfe` / `betwfe`), it is passed through as the
+#' final column.
+#'
+#' Confidence intervals come from the cohort fit's stored bounds (which
+#' encode the alpha passed at fit time); like [tidy.eventStudy()], this
+#' method does not recompute the CIs at a custom `conf.level` because the
+#' standard errors in `catt_df` are already paired with the fit-time
+#' bounds (`ci_low` / `ci_high`), so re-emitting those is the
+#' minimum-surprise behavior.
+#'
+#' @param x A `cohortStudy` object returned by [cohortStudy()].
+#' @param ... Unused; present for S3 compatibility.
+#' @return A data frame with one row per treated cohort and columns
+#'   `term`, `estimate`, `std.error`, `statistic`, `p.value`, `conf.low`,
+#'   `conf.high`, and (if present in the input) `selected`.
+#' @examples
+#' \dontrun{
+#'   res <- fetwfeWithSimulatedData(
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
+#'   )
+#'   broom::tidy(cohortStudy(res))
+#' }
+#' @export
+tidy.cohortStudy <- function(x, ...) {
+	# Guard against a user-mutated `catt_df` slot that's missing required
+	# columns: localizes the error to a clear message rather than the
+	# cryptic "arguments imply differing number of rows" from `data.frame()`
+	# when `.subset2()` returns NULL on an absent column.
+	required <- c("cohort", "estimate", "se", "ci_low", "ci_high", "p_value")
+	missing_cols <- setdiff(required, names(x))
+	if (length(missing_cols) > 0L) {
+		stop(
+			"tidy.cohortStudy(): input is missing required columns: ",
+			paste(missing_cols, collapse = ", "),
+			". If you have mutated the `catt_df` slot, restore the original ",
+			"data frame; otherwise please file an issue.",
+			call. = FALSE
+		)
+	}
+	# Read the source columns via `.subset2()` to bypass the `catt_df`
+	# helpful-error S3 layer on `$` / `[[` (which is keyed on old-name
+	# access; new-name access falls through harmlessly, but `.subset2()`
+	# is the most direct route and documents intent).
+	estimate <- .subset2(x, "estimate")
+	se <- .subset2(x, "se")
+	statistic <- ifelse(
+		!is.na(se) & se > 0,
+		estimate / se,
+		NA_real_
+	)
+	out <- data.frame(
+		term = paste0("cohort_", .subset2(x, "cohort")),
+		estimate = estimate,
+		std.error = se,
+		statistic = statistic,
+		p.value = .subset2(x, "p_value"),
+		conf.low = .subset2(x, "ci_low"),
+		conf.high = .subset2(x, "ci_high"),
+		stringsAsFactors = FALSE
+	)
+	if ("selected" %in% names(x)) {
+		out$selected <- .subset2(x, "selected")
+	}
+	out
+}
+
+#' Tidy a `cohortTimeATTs` object
+#'
+#' Returns a `broom`-style tidy data frame for the output of
+#' [cohortTimeATTs()]. Renames the snake_case columns to broom conventions
+#' (`se` -> `std.error`, `p_value` -> `p.value`, `ci_low` / `ci_high` ->
+#' `conf.low` / `conf.high`), keeps the `time` column, and adds a `term`
+#' column (`"cohort_<cohort label>_time_<time>"`) plus a `statistic` column
+#' (`estimate / std.error`) so the schema parallels [tidy.cohortStudy()] and
+#' [tidy.eventStudy()] for downstream `bind_rows()` consumers. When the input
+#' carries a `selected` column (`fetwfe` / `betwfe`), it is passed through as
+#' the final column.
+#'
+#' Confidence intervals are the pointwise `1 - alpha` Wald bounds
+#' [cohortTimeATTs()] computed (encoding the `alpha` passed there); like
+#' [tidy.cohortStudy()] this method passes them through rather than
+#' recomputing at a custom `conf.level`.
+#'
+#' @param x A `cohortTimeATTs` object returned by [cohortTimeATTs()].
+#' @param ... Unused; present for S3 compatibility.
+#' @return A data frame with one row per `(cohort, time)` cell and columns
+#'   `term`, `time`, `estimate`, `std.error`, `statistic`, `p.value`,
+#'   `conf.low`, `conf.high`, and (if present in the input) `selected`.
+#' @examples
+#' \dontrun{
+#'   res <- fetwfeWithSimulatedData(
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
+#'   )
+#'   broom::tidy(cohortTimeATTs(res))
+#' }
+#' @export
+tidy.cohortTimeATTs <- function(x, ...) {
+	# Localize the error when a user-mutated frame is missing a required
+	# column (mirrors tidy.cohortStudy()).
+	required <- c(
+		"cohort",
+		"time",
+		"estimate",
+		"se",
+		"ci_low",
+		"ci_high",
+		"p_value"
+	)
+	missing_cols <- setdiff(required, names(x))
+	if (length(missing_cols) > 0L) {
+		stop(
+			"tidy.cohortTimeATTs(): input is missing required columns: ",
+			paste(missing_cols, collapse = ", "),
+			". If you have mutated the `cohortTimeATTs` object, restore the ",
+			"original data frame; otherwise please file an issue.",
+			call. = FALSE
+		)
+	}
+	estimate <- .subset2(x, "estimate")
+	se <- .subset2(x, "se")
+	statistic <- ifelse(
+		!is.na(se) & se > 0,
+		estimate / se,
+		NA_real_
+	)
+	out <- data.frame(
+		term = paste0(
+			"cohort_",
+			.subset2(x, "cohort"),
+			"_time_",
+			.subset2(x, "time")
+		),
+		time = .subset2(x, "time"),
+		estimate = estimate,
+		std.error = se,
+		statistic = statistic,
+		p.value = .subset2(x, "p_value"),
+		conf.low = .subset2(x, "ci_low"),
+		conf.high = .subset2(x, "ci_high"),
+		stringsAsFactors = FALSE
+	)
+	if ("selected" %in% names(x)) {
+		out$selected <- .subset2(x, "selected")
 	}
 	out
 }
@@ -468,10 +764,10 @@ tidy.eventStudy <- function(
 #' object returned by [getTes()]. Row 1 is the overall true ATT
 #' (`term = "ATT_true"`); subsequent rows are the true cohort ATTs
 #' (`term = "Cohort <adoption-time>"`, using the simulator's
-#' convention that cohort `r` adopts at calendar time `r + 1`, so
-#' the labels match what `tidy.<estimator>` uses on a fitted panel
+#' convention that cohort `g` adopts at calendar time `g + 1`, so
+#' the labels match what `tidy()` uses on a fitted panel
 #' generated from the same `FETWFE_coefs`). Standard error /
-#' statistic / p-value columns are always `NA_real_` — there is no
+#' statistic / p-value columns are always `NA_real_` --- there is no
 #' sampling distribution for a population truth. When
 #' `conf.int = TRUE` (default, matching the sibling tidy methods),
 #' `conf.low` / `conf.high` columns are included and also set to
@@ -489,38 +785,34 @@ tidy.eventStudy <- function(
 #'   not carry an alpha slot, so there is no fitted-object value to
 #'   default to).
 #' @param ... Unused.
-#' @return A data frame with `R + 1` rows and columns `term`,
+#' @return A data frame with `G + 1` rows and columns `term`,
 #'   `estimate`, `std.error`, `statistic`, `p.value`, and (when
 #'   `conf.int = TRUE`) `conf.low` / `conf.high`.
 #' @examples
 #' \dontrun{
-#'   coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+#'   coefs <- genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
 #'   broom::tidy(getTes(coefs))
 #' }
 #' @export
 tidy.FETWFE_tes <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
-	stopifnot(conf.level > 0, conf.level < 1)
-	R <- length(x$actual_cohort_tes)
-	cohort_times <- if (!is.null(x$cohort_times)) {
-		x$cohort_times
-	} else {
-		# Fallback for pre-1.9.0 dev objects without the slot: use the
-		# simulator's convention that cohort r adopts at calendar time r + 1.
-		as.integer(seq_len(R) + 1L)
-	}
+	.validate_conf_level(conf.level)
+	G <- length(x$actual_cohort_tes)
+	# Cohorts are labeled by calendar adoption time (#261), shared with
+	# print/summary.FETWFE_tes via .resolve_tes_cohort_times().
+	cohort_times <- .resolve_tes_cohort_times(x)
 	terms <- c("ATT_true", paste0("Cohort ", cohort_times))
 	estimates <- c(x$att_true, x$actual_cohort_tes)
 	out <- data.frame(
 		term = terms,
 		estimate = estimates,
-		std.error = rep(NA_real_, R + 1L),
-		statistic = rep(NA_real_, R + 1L),
-		p.value = rep(NA_real_, R + 1L),
+		std.error = rep(NA_real_, G + 1L),
+		statistic = rep(NA_real_, G + 1L),
+		p.value = rep(NA_real_, G + 1L),
 		stringsAsFactors = FALSE
 	)
 	if (conf.int) {
-		out$conf.low <- rep(NA_real_, R + 1L)
-		out$conf.high <- rep(NA_real_, R + 1L)
+		out$conf.low <- rep(NA_real_, G + 1L)
+		out$conf.high <- rep(NA_real_, G + 1L)
 	}
 	out
 }
@@ -540,12 +832,12 @@ tidy.FETWFE_tes <- function(x, conf.int = TRUE, conf.level = 0.95, ...) {
 #'
 #' @param x An object of class `"fetwfe"`.
 #' @param ... Unused.
-#' @return A one-row data frame with 13 columns.
+#' @return A one-row data frame with 16 columns.
 #' @examples
 #' \dontrun{
 #'   res <- fetwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::glance(res)
 #' }
@@ -557,21 +849,43 @@ glance.fetwfe <- function(x, ...) {
 #' Glance an `etwfe` fitted object
 #'
 #' Like [glance.fetwfe()] but omits the `lambda_star` /
-#' `lambda_star_model_size` columns — ETWFE has no regularization.
+#' `lambda_star_model_size` columns --- ETWFE has no regularization.
 #'
-#' @param x An object of class `"etwfe"`.
+#' @param x An object of class `"fetwfe_etwfe"`.
 #' @param ... Unused.
 #' @return A one-row data frame with 11 columns.
 #' @examples
 #' \dontrun{
 #'   res <- etwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::glance(res)
 #' }
 #' @export
-glance.etwfe <- function(x, ...) {
+glance.fetwfe_etwfe <- function(x, ...) {
+	.glance_etwfe(x)
+}
+
+#' Glance a `twfeCovs` fitted object
+#'
+#' Like [glance.fetwfe_etwfe()] (and with the same schema): omits the `lambda_star` /
+#' `lambda_star_model_size` columns, since `twfeCovs` performs no
+#' regularization.
+#'
+#' @param x An object of class `"twfeCovs"`.
+#' @param ... Unused.
+#' @return A one-row data frame with 11 columns.
+#' @examples
+#' \dontrun{
+#'   res <- twfeCovsWithSimulatedData(
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
+#'   )
+#'   broom::glance(res)
+#' }
+#' @export
+glance.twfeCovs <- function(x, ...) {
 	.glance_etwfe(x)
 }
 
@@ -581,12 +895,12 @@ glance.etwfe <- function(x, ...) {
 #'
 #' @param x An object of class `"betwfe"`.
 #' @param ... Unused.
-#' @return A one-row data frame with 13 columns.
+#' @return A one-row data frame with 16 columns.
 #' @examples
 #' \dontrun{
 #'   res <- betwfeWithSimulatedData(
-#'     simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
-#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'     simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2),
+#'                  N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   )
 #'   broom::glance(res)
 #' }
@@ -601,34 +915,34 @@ glance.betwfe <- function(x, ...) {
 
 #' Augment user-supplied data with fitted values and residuals from a fetwfe fit
 #'
-#' Computes `.fitted = X %*% beta_hat + x$y_mean` and
-#' `.resid = data[[x$response_col_name]] - .fitted`, then column-binds those
-#' two columns onto `data`. The response mean and column name are stored on
-#' the fitted object during fitting (the estimator internally centers `y`
-#' before solving), so fitted values come back on the original-response
-#' scale without the caller having to remember either.
+#' Computes `.fitted = as.vector(X_ints %*% beta_hat) - sum(colMeans(X_ints) * beta_hat) + x$y_mean`
+#' and `.resid = data[[x$response_col_name]] - .fitted`, then column-binds those
+#' two columns onto the aligned panel. Because each estimator internally centers
+#' `y` and fits against column-centered predictors while storing the uncentered
+#' design matrix `X_ints`, subtracting `sum(colMeans(X_ints) * beta_hat)` restores
+#' the fitted intercept on the original-response scale.
 #'
 #' `data` is auto-handled to match the fitted design: rows are auto-sorted
 #' by `(unit, time)`, and any first-period-treated units (whose treatment
 #' effect cannot be identified by the estimator) are auto-trimmed via
 #' `idCohorts()`. So you can pass the same raw `pdata` you handed to
-#' `fetwfe()` — the method takes care of alignment. The only hard
+#' `fetwfe()` --- the method takes care of alignment. The only hard
 #' requirement is that `data` contains the response column under its
 #' original name.
 #'
 #' @param x An object of class `"fetwfe"`.
 #' @param data A panel `data.frame` with one row per unit-period (any
-#'   sort order — augment auto-sorts), containing the response column
+#'   sort order --- augment auto-sorts), containing the response column
 #'   under the same name used at fit time (see `x$response_col_name`).
 #'   First-period-treated units, if present, are auto-trimmed.
 #' @param ... Unused.
-#' @return A copy of `data` with two extra numeric columns: `.fitted`
-#'   and `.resid`.
+#' @return The aligned panel `data.frame` (sorted, first-period-treated units
+#'   dropped) with two extra numeric columns: `.fitted` and `.resid`.
 #' @examples
 #' \dontrun{
-#'   sim <- simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5,
+#'   sim <- simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5,
 #'                                eff_size = 2),
-#'                       N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'                       N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   res <- fetwfeWithSimulatedData(sim)
 #'   broom::augment(res, data = sim$pdata)
 #' }
@@ -639,27 +953,50 @@ augment.fetwfe <- function(x, data, ...) {
 
 #' Augment user-supplied data with fitted values and residuals from an etwfe fit
 #'
-#' Same shape as [augment.fetwfe()], dispatched on class `"etwfe"`. `data`
+#' Same shape as [augment.fetwfe()], dispatched on class `"fetwfe_etwfe"`. `data`
 #' is auto-sorted by `(unit, time)` and any first-period-treated units
 #' are auto-trimmed; pass the same raw `pdata` you handed to `etwfe()`.
 #'
-#' @param x An object of class `"etwfe"`.
+#' @param x An object of class `"fetwfe_etwfe"`.
 #' @param data A panel `data.frame` with the response column under
 #'   `x$response_col_name`. Any sort order; first-period-treated units
 #'   are auto-trimmed.
 #' @param ... Unused.
-#' @return `data` with `.fitted` and `.resid` columns appended.
+#' @return The aligned panel with `.fitted` and `.resid` columns appended.
 #' @examples
 #' \dontrun{
-#'   sim <- simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5,
+#'   sim <- simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5,
 #'                                eff_size = 2),
-#'                       N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'                       N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   res <- etwfeWithSimulatedData(sim)
 #'   broom::augment(res, data = sim$pdata)
 #' }
 #' @export
-augment.etwfe <- function(x, data, ...) {
+augment.fetwfe_etwfe <- function(x, data, ...) {
 	.augment_estimator_output(x, data, ...)
+}
+
+#' Augment is not defined for a twfeCovs fit (documented omission)
+#'
+#' `augment()` is intentionally not provided for `twfeCovs()` objects (#58):
+#' the fit's coefficient vector lives in a reduced cohort-level basis that the
+#' shared fitted-value path does not match, so a meaningful
+#' `.fitted` / `.resid` cannot be reconstructed. Use [tidy.twfeCovs()],
+#' [glance.twfeCovs()], or `summary()` instead. Calling this method always
+#' raises an error.
+#'
+#' @param x An object of class `"twfeCovs"`.
+#' @param data Ignored.
+#' @param ... Ignored.
+#' @return (none; raises an error).
+#' @export
+augment.twfeCovs <- function(x, data, ...) {
+	stop(
+		"augment() is not defined for twfeCovs(): its coefficient vector is ",
+		"in a reduced cohort-level basis that augment()'s fitted-value path ",
+		"does not match. Use tidy(), glance(), or summary() instead.",
+		call. = FALSE
+	)
 }
 
 #' Augment user-supplied data with fitted values and residuals from a betwfe fit
@@ -673,12 +1010,12 @@ augment.etwfe <- function(x, data, ...) {
 #'   `x$response_col_name`. Any sort order; first-period-treated units
 #'   are auto-trimmed.
 #' @param ... Unused.
-#' @return `data` with `.fitted` and `.resid` columns appended.
+#' @return The aligned panel with `.fitted` and `.resid` columns appended.
 #' @examples
 #' \dontrun{
-#'   sim <- simulateData(genCoefs(R = 3, T = 6, d = 2, density = 0.5,
+#'   sim <- simulateData(genCoefs(G = 3, T = 6, d = 2, density = 0.5,
 #'                                eff_size = 2),
-#'                       N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+#'                       N = 120, sig_eps_sq = 1, sig_eps_c_sq = 0.5, seed = 123)
 #'   res <- betwfeWithSimulatedData(sim)
 #'   broom::augment(res, data = sim$pdata)
 #' }

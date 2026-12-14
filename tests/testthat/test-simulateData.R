@@ -31,14 +31,15 @@ test_that("simulateData (with interactions) returns expected output", {
 	p_int <- compute_p_int(T_val, R_val, d_val)
 	beta_int <- rnorm(p_int)
 
-	obj <- list(beta = beta_int, R = R_val, T = T_val, d = d_val, seed = 843)
+	obj <- list(beta = beta_int, G = R_val, T = T_val, d = d_val, seed = 843)
 	class(obj) <- "FETWFE_coefs"
 
 	res <- obj |>
 		simulateData(
 			N = N,
 			sig_eps_sq = sig_eps_sq,
-			sig_eps_c_sq = sig_eps_c_sq
+			sig_eps_c_sq = sig_eps_c_sq,
+			seed = 843
 		)
 
 	# Check list names (X now instead of X_int)
@@ -86,7 +87,7 @@ test_that("simulateData is reproducible with same seed", {
 	sig_eps_c_sq <- 5
 
 	coefs_obj <- genCoefs(
-		R = R_val,
+		G = R_val,
 		T = T_val,
 		d = d_val,
 		density = 0.1,
@@ -98,13 +99,15 @@ test_that("simulateData is reproducible with same seed", {
 		simulateData(
 			N = N,
 			sig_eps_sq = sig_eps_sq,
-			sig_eps_c_sq = sig_eps_c_sq
+			sig_eps_c_sq = sig_eps_c_sq,
+			seed = 456
 		)
 	res2 <- coefs_obj |>
 		simulateData(
 			N = N,
 			sig_eps_sq = sig_eps_sq,
-			sig_eps_c_sq = sig_eps_c_sq
+			sig_eps_c_sq = sig_eps_c_sq,
+			seed = 456
 		)
 
 	expect_equal(res1$X, res2$X)
@@ -131,7 +134,7 @@ test_that("simulateData errors when beta has wrong length", {
 	# Manually construct a bad coefs object.
 	bad_coefs <- list(
 		beta = beta_wrong,
-		R = R_val,
+		G = R_val,
 		T = T_val,
 		d = d_val,
 		seed = 123
@@ -143,7 +146,8 @@ test_that("simulateData errors when beta has wrong length", {
 			coefs_obj = bad_coefs,
 			N = N,
 			sig_eps_sq = sig_eps_sq,
-			sig_eps_c_sq = sig_eps_c_sq
+			sig_eps_c_sq = sig_eps_c_sq,
+			seed = 123
 		),
 		"length\\(beta\\)"
 	)
@@ -155,7 +159,7 @@ test_that("simulateData errors when beta has wrong length", {
 # ------------------------------------------------------------------------------
 test_that("Output from simulateData can be piped into fetwfeWithSimulatedData", {
 	coefs_obj <- genCoefs(
-		R = 5,
+		G = 5,
 		T = 6,
 		d = 4,
 		density = 0.1,
@@ -163,7 +167,7 @@ test_that("Output from simulateData can be piped into fetwfeWithSimulatedData", 
 		seed = 123
 	)
 	sim_data <- coefs_obj |>
-		simulateData(N = 30, sig_eps_sq = 5, sig_eps_c_sq = 5)
+		simulateData(N = 30, sig_eps_sq = 5, sig_eps_c_sq = 5, seed = 123)
 	result <- sim_data |> fetwfeWithSimulatedData()
 	expect_type(result, "list")
 	expect_true("att_hat" %in% names(result))
@@ -175,7 +179,7 @@ test_that("Output from simulateData can be piped into fetwfeWithSimulatedData", 
 # ------------------------------------------------------------------------------
 test_that("Output from simulateData can be piped into fetwfeWithSimulatedData", {
 	coefs_obj <- genCoefs(
-		R = 5,
+		G = 5,
 		T = 6,
 		d = 0,
 		density = 0.1,
@@ -183,7 +187,7 @@ test_that("Output from simulateData can be piped into fetwfeWithSimulatedData", 
 		seed = 123
 	)
 	sim_data <- coefs_obj |>
-		simulateData(N = 30, sig_eps_sq = 5, sig_eps_c_sq = 5)
+		simulateData(N = 30, sig_eps_sq = 5, sig_eps_c_sq = 5, seed = 123)
 	result <- sim_data |> fetwfeWithSimulatedData()
 	expect_type(result, "list")
 	expect_true("att_hat" %in% names(result))
@@ -204,7 +208,7 @@ test_that("Covariates are uniformly bounded when distribution = 'uniform'", {
 	# For gen_ints = FALSE, expected p = R + (T-1) + d + num_treats.
 	p_expected <- compute_p_int(T_val, R_val, d_val)
 	coefs_obj <- genCoefs(
-		R = R_val,
+		G = R_val,
 		T = T_val,
 		d = d_val,
 		density = 0.1,
@@ -217,7 +221,8 @@ test_that("Covariates are uniformly bounded when distribution = 'uniform'", {
 			N = N,
 			sig_eps_sq = sig_eps_sq,
 			sig_eps_c_sq = sig_eps_c_sq,
-			distribution = "uniform"
+			distribution = "uniform",
+			seed = 123
 		)
 
 	# In the no-interactions case, the design matrix X is built as:
@@ -246,7 +251,7 @@ test_that("Covariates are constant over time within each unit", {
 	p_expected <- compute_p_int(T_val, R_val, d_val)
 
 	coefs_obj <- genCoefs(
-		R = R_val,
+		G = R_val,
 		T = T_val,
 		d = d_val,
 		density = 0.1,
@@ -259,7 +264,8 @@ test_that("Covariates are constant over time within each unit", {
 			N = N,
 			sig_eps_sq = sig_eps_sq,
 			sig_eps_c_sq = sig_eps_c_sq,
-			distribution = "gaussian"
+			distribution = "gaussian",
+			seed = 456
 		)
 
 	# The design matrix X = [cohort_fe, time_fe, X_long, treat_mat_long].
@@ -300,20 +306,27 @@ test_that("simulateData errors when R >= T", {
 	p_expected <- compute_p_int(T_val, R_val, d_val)
 	beta <- rnorm(p_expected)
 
-	obj <- list(beta = beta, R = R_val, T = T_val, d = d_val, seed = 123)
+	obj <- list(beta = beta, G = R_val, T = T_val, d = d_val, seed = 123)
 	class(obj) <- "FETWFE_coefs"
 
 	expect_error(
-		simulateData(coefs_obj = obj, N = N, sig_eps_sq = 5, sig_eps_c_sq = 2),
-		regexp = "R <= T - 1" # Expect an error message indicating R must be <= T-1
+		simulateData(
+			coefs_obj = obj,
+			N = N,
+			sig_eps_sq = 5,
+			sig_eps_c_sq = 2,
+			seed = 123
+		),
+		regexp = "G <= T - 1" # Expect an error message indicating G must be <= T-1
 	)
 })
 
 # ------------------------------------------------------------------------------
-# Test 9: Error when T < 3
+# Test 9: T = 2 is supported (2x2); only T < 2 errors (#251)
 # ------------------------------------------------------------------------------
-test_that("simulateData errors when T < 3", {
-	# For instance, T = 2 should trigger an error (we require at least T = 3).
+test_that("simulateData accepts T = 2 (2x2) and errors only when T < 2", {
+	# T = 2 is now supported down to the 2x2 case (#251); it produces a valid
+	# single-cohort panel rather than erroring. Only T < 2 is rejected.
 	N <- 30
 	T_val <- 2
 	R_val <- 1
@@ -322,12 +335,31 @@ test_that("simulateData errors when T < 3", {
 	p_expected <- compute_p_int(T_val, R_val, d_val)
 	beta <- rnorm(p_expected)
 
-	obj <- list(beta = beta, R = R_val, T = T_val, d = d_val, seed = 123)
+	obj <- list(beta = beta, G = R_val, T = T_val, d = d_val, seed = 123)
 	class(obj) <- "FETWFE_coefs"
 
+	sim <- simulateData(
+		coefs_obj = obj,
+		N = N,
+		sig_eps_sq = 5,
+		sig_eps_c_sq = 2,
+		seed = 123
+	)
+	expect_equal(sim$T, 2)
+	expect_equal(sim$G, 1)
+	expect_s3_class(sim$pdata, "data.frame")
+
+	# T < 2 still errors (on the genCoefs/simulateData T floor).
+	obj1 <- obj
+	obj1$T <- 1
 	expect_error(
-		simulateData(coefs_obj = obj, N = N, sig_eps_sq = 5, sig_eps_c_sq = 2),
-		regexp = "T >= 3" # Expect an error message indicating T must be at least 3
+		simulateData(
+			coefs_obj = obj1,
+			N = N,
+			sig_eps_sq = 5,
+			sig_eps_c_sq = 2,
+			seed = 123
+		)
 	)
 })
 
@@ -344,12 +376,18 @@ test_that("simulateData errors when N < R", {
 	p_expected <- compute_p_int(T_val, R_val, d_val)
 	beta <- rnorm(p_expected)
 
-	obj <- list(beta = beta, R = R_val, T = T_val, d = d_val, seed = 123)
+	obj <- list(beta = beta, G = R_val, T = T_val, d = d_val, seed = 123)
 	class(obj) <- "FETWFE_coefs"
 
 	expect_error(
-		simulateData(coefs_obj = obj, N = N, sig_eps_sq = 5, sig_eps_c_sq = 2),
-		regexp = "N >= R" # Expect an error message indicating N must be at least R
+		simulateData(
+			coefs_obj = obj,
+			N = N,
+			sig_eps_sq = 5,
+			sig_eps_c_sq = 2,
+			seed = 123
+		),
+		regexp = "N >= G" # Expect an error message indicating N must be at least G
 	)
 })
 
@@ -360,14 +398,20 @@ test_that("simulateData errors when N < R", {
 # ------------------------------------------------------------------------------
 test_that("print.FETWFE_simulated summarizes instead of dumping (#84 item 13)", {
 	coefs <- genCoefs(
-		R = 2,
+		G = 2,
 		T = 5,
 		d = 2,
 		density = 0.5,
 		eff_size = 4,
 		seed = 42
 	)
-	sim <- simulateData(coefs, N = 20, sig_eps_sq = 1, sig_eps_c_sq = 0.5)
+	sim <- simulateData(
+		coefs,
+		N = 20,
+		sig_eps_sq = 1,
+		sig_eps_c_sq = 0.5,
+		seed = 42
+	)
 	expect_s3_class(sim, "FETWFE_simulated")
 
 	out <- capture.output(print(sim))
@@ -378,7 +422,7 @@ test_that("print.FETWFE_simulated summarizes instead of dumping (#84 item 13)", 
 	# Names the dimensions.
 	expect_true(any(grepl("N = 20", out)))
 	expect_true(any(grepl("T = 5", out)))
-	expect_true(any(grepl("R = 2", out)))
+	expect_true(any(grepl("G = 2", out)))
 	expect_true(any(grepl("d = 2", out)))
 
 	# Names cohort sizes.
@@ -398,11 +442,11 @@ test_that("print.FETWFE_simulated summarizes instead of dumping (#84 item 13)", 
 # Case 2 from #109: simulateData() accepts sig_eps_c_sq = 0 (no unit-level
 # random effects). Pre-fix, simulateData() rejected sig_eps_c_sq <= 0 while
 # the validators downstream of fetwfe() accepted sig_eps_c_sq >= 0.
-# Loosened simulateData (and testGenRandomDataInputs) to match.
+# Loosened simulateData (and testSimulateDataCoreInputs) to match.
 # ------------------------------------------------------------------------------
 test_that("simulateData accepts sig_eps_c_sq = 0 (#109 Case 2)", {
 	coefs <- genCoefs(
-		R = 2,
+		G = 2,
 		T = 5,
 		d = 2,
 		density = 0.5,
@@ -410,7 +454,13 @@ test_that("simulateData accepts sig_eps_c_sq = 0 (#109 Case 2)", {
 		seed = 109
 	)
 	# Pre-fix: this call errored with "sig_eps_c_sq must be a positive numeric value".
-	sim <- simulateData(coefs, N = 40, sig_eps_sq = 1, sig_eps_c_sq = 0)
+	sim <- simulateData(
+		coefs,
+		N = 40,
+		sig_eps_sq = 1,
+		sig_eps_c_sq = 0,
+		seed = 109
+	)
 	expect_s3_class(sim, "FETWFE_simulated")
 	expect_equal(sim$sig_eps_c_sq, 0)
 	# rnorm(N, sd = 0) returns rep(0, N) — unit residuals are exactly zero.
@@ -420,7 +470,7 @@ test_that("simulateData accepts sig_eps_c_sq = 0 (#109 Case 2)", {
 
 test_that("simulateData still rejects negative sig_eps_c_sq (#109 Case 2)", {
 	coefs <- genCoefs(
-		R = 2,
+		G = 2,
 		T = 5,
 		d = 2,
 		density = 0.5,
@@ -428,7 +478,13 @@ test_that("simulateData still rejects negative sig_eps_c_sq (#109 Case 2)", {
 		seed = 109
 	)
 	expect_error(
-		simulateData(coefs, N = 40, sig_eps_sq = 1, sig_eps_c_sq = -0.1),
+		simulateData(
+			coefs,
+			N = 40,
+			sig_eps_sq = 1,
+			sig_eps_c_sq = -0.1,
+			seed = 109
+		),
 		"non-negative"
 	)
 })

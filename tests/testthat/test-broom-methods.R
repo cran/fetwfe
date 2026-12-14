@@ -19,7 +19,7 @@ if (!requireNamespace("broom", quietly = TRUE)) {
 # nrow(sim$pdata) == res$N * res$T == nrow(res[$internal]$X_ints).
 .simulated_setup <- function(seed = 20260515) {
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 2,
 		density = 0.5,
@@ -30,24 +30,36 @@ if (!requireNamespace("broom", quietly = TRUE)) {
 		coefs,
 		N = 120,
 		sig_eps_sq = 1,
-		sig_eps_c_sq = 0.5
+		sig_eps_c_sq = 0.5,
+		seed = seed
 	)
 	list(coefs = coefs, sim = sim)
 }
 
+.broom_fixture_cache <- new.env(parent = emptyenv())
+.broom_cached <- function(key, builder) {
+	if (!exists(key, envir = .broom_fixture_cache, inherits = FALSE)) {
+		assign(key, builder(), envir = .broom_fixture_cache)
+	}
+	get(key, envir = .broom_fixture_cache, inherits = FALSE)
+}
+
 .fetwfe_fixture <- function() {
-	setup <- .simulated_setup()
-	fetwfeWithSimulatedData(setup$sim)
+	.broom_cached("fetwfe", function() {
+		fetwfeWithSimulatedData(.simulated_setup()$sim)
+	})
 }
 
 .etwfe_fixture <- function() {
-	setup <- .simulated_setup()
-	etwfeWithSimulatedData(setup$sim)
+	.broom_cached("etwfe", function() {
+		etwfeWithSimulatedData(.simulated_setup()$sim)
+	})
 }
 
 .betwfe_fixture <- function() {
-	setup <- .simulated_setup()
-	betwfeWithSimulatedData(setup$sim)
+	.broom_cached("betwfe", function() {
+		betwfeWithSimulatedData(.simulated_setup()$sim)
+	})
 }
 
 # ------------------------------------------------------------------------------
@@ -84,7 +96,7 @@ test_that("tidy.fetwfe returns broom-schema columns with selected", {
 	expect_equal(as.numeric(cohort_labels), sort(as.numeric(cohort_labels)))
 })
 
-test_that("tidy.etwfe has no selected column (no regularized selection)", {
+test_that("tidy.fetwfe_etwfe has no selected column (no regularized selection)", {
 	res <- .etwfe_fixture()
 	td <- broom::tidy(res)
 	expect_false("selected" %in% names(td))
@@ -131,13 +143,30 @@ test_that("broom::tidy() respects custom conf.level", {
 		(td_wide$conf.high - td_wide$conf.low) >=
 			(td_default$conf.high - td_default$conf.low) - 1e-10
 	))
+	# The ATT row (row 1) must be STRICTLY wider, not merely not-narrower.
+	#
+	# Load-bearing since #439: the ATT row's interval now comes from the shared
+	# `.att_wald_ci()`, and this is the only END-TO-END witness that this call
+	# site's `conf.level` reaches the arithmetic at all. Under the `>=` above it
+	# passes by EQUALITY, so a `.att_wald_ci()` that ignored its `alpha` and
+	# hard-coded 0.05 would go undetected here.
+	#
+	# The cohort rows deliberately stay `>=`: they pass through the fit-time
+	# `catt_df` bounds (#197 Option B) and do not vary with `conf.level`, so a
+	# strict test on them would be wrong, not merely stronger.
+	expect_equal(td_default$term[1], "ATT")
+	expect_gt(res$att_se, 0) # guard: the strict test is vacuous if se == 0
+	expect_gt(
+		td_wide$conf.high[1] - td_wide$conf.low[1],
+		td_default$conf.high[1] - td_default$conf.low[1]
+	)
 })
 
 test_that("broom::tidy() propagates NA std.error to statistic and p.value", {
 	res <- .fetwfe_fixture()
 	# Force a row to have NA SE and verify propagation.
-	res$catt_df$SE[1] <- NA_real_
-	res$catt_df$P_value[1] <- NA_real_
+	res$catt_df$se[1] <- NA_real_
+	res$catt_df$p_value[1] <- NA_real_
 	td <- broom::tidy(res)
 	expect_true(is.na(td$std.error[2]))
 	expect_true(is.na(td$statistic[2]))
@@ -148,7 +177,7 @@ test_that("broom::tidy() propagates NA std.error to statistic and p.value", {
 # glance.<class>
 # ------------------------------------------------------------------------------
 
-test_that("glance.fetwfe returns 13 columns including lambda_star", {
+test_that("glance.fetwfe returns 16 columns including lambda_star and lambda_selection", {
 	res <- .fetwfe_fixture()
 	gl <- broom::glance(res)
 	expect_s3_class(gl, "data.frame")
@@ -164,6 +193,10 @@ test_that("glance.fetwfe returns 13 columns including lambda_star", {
 			"n_features",
 			"lambda_star",
 			"lambda_star_model_size",
+			# v1.13.0 (#164): lambda-selection method provenance.
+			"lambda_selection",
+			"cv_folds",
+			"cv_seed",
 			"sig_eps_sq",
 			"sig_eps_c_sq",
 			"alpha",
@@ -176,7 +209,7 @@ test_that("glance.fetwfe returns 13 columns including lambda_star", {
 	expect_equal(gl$n_periods, res$T)
 })
 
-test_that("glance.etwfe omits lambda_star columns (11 columns)", {
+test_that("glance.fetwfe_etwfe omits lambda_star columns (11 columns)", {
 	res <- .etwfe_fixture()
 	gl <- broom::glance(res)
 	expect_equal(nrow(gl), 1L)
@@ -200,11 +233,12 @@ test_that("glance.etwfe omits lambda_star columns (11 columns)", {
 	)
 })
 
-test_that("glance.betwfe matches fetwfe schema (13 columns)", {
+test_that("glance.betwfe matches fetwfe schema (16 columns)", {
 	res <- .betwfe_fixture()
 	gl <- broom::glance(res)
-	expect_equal(ncol(gl), 13L)
+	expect_equal(ncol(gl), 16L)
 	expect_true("lambda_star" %in% names(gl))
+	expect_true("lambda_selection" %in% names(gl))
 })
 
 # ------------------------------------------------------------------------------
@@ -213,12 +247,7 @@ test_that("glance.betwfe matches fetwfe schema (13 columns)", {
 
 test_that("fitted objects carry y_mean and response_col_name slots", {
 	setup <- .simulated_setup()
-	for (fit_fn in list(
-		fetwfeWithSimulatedData,
-		etwfeWithSimulatedData,
-		betwfeWithSimulatedData
-	)) {
-		res <- fit_fn(setup$sim)
+	for (res in list(.fetwfe_fixture(), .etwfe_fixture(), .betwfe_fixture())) {
 		expect_true(is.numeric(res$y_mean))
 		expect_equal(length(res$y_mean), 1L)
 		expect_equal(res$y_mean, mean(setup$sim$pdata$y))
@@ -228,7 +257,7 @@ test_that("fitted objects carry y_mean and response_col_name slots", {
 
 test_that("augment.fetwfe returns data + .fitted + .resid with reconstruction", {
 	setup <- .simulated_setup()
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	aug <- broom::augment(res, data = setup$sim$pdata)
 	expect_s3_class(aug, "data.frame")
 	expect_equal(nrow(aug), nrow(setup$sim$pdata))
@@ -253,7 +282,7 @@ test_that("augment errors without data argument", {
 
 test_that("augment errors when fitted object lacks response_col_name slot", {
 	setup <- .simulated_setup()
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	# Simulate a fitted object from a pre-1.9.0 dev build (no slot).
 	res$response_col_name <- NULL
 	expect_error(
@@ -264,7 +293,7 @@ test_that("augment errors when fitted object lacks response_col_name slot", {
 
 test_that("augment errors when response column is missing from data", {
 	setup <- .simulated_setup()
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	# Drop the response column from `data` so the lookup fails.
 	data_without_y <- setup$sim$pdata
 	data_without_y$y <- NULL
@@ -276,7 +305,7 @@ test_that("augment errors when response column is missing from data", {
 
 test_that("augment errors when data row count cannot be reconciled with fit", {
 	setup <- .simulated_setup()
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	# 10 arbitrary rows from the panel won't form a balanced panel idCohorts
 	# can process; the error propagates out of idCohorts.
 	bad_data <- setup$sim$pdata[1:10, , drop = FALSE]
@@ -292,13 +321,13 @@ test_that("augment aligns rows to X_ints regardless of input row order", {
 	# (The `.fitted + .resid == y` round-trip holds by construction even
 	# under misalignment, so a stronger check is needed.)
 	setup <- .simulated_setup()
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	aug_orig <- broom::augment(res, data = setup$sim$pdata)
 	set.seed(99)
 	shuf_idx <- sample(nrow(setup$sim$pdata))
 	aug_shuf <- broom::augment(res, data = setup$sim$pdata[shuf_idx, ])
 	# Match shuffled output back to original by (unit, time) and check
-	# .fitted values are identical.
+	# .fitted values.
 	key_o <- paste(aug_orig$unit, aug_orig$time, sep = "_")
 	key_s <- paste(aug_shuf$unit, aug_shuf$time, sep = "_")
 	m <- match(key_o, key_s)
@@ -306,6 +335,7 @@ test_that("augment aligns rows to X_ints regardless of input row order", {
 })
 
 test_that("augment works with factor covariates in the user's data", {
+	skip_if_not_installed("lme4")
 	# Factor covariates: the estimator expands them to dummies internally
 	# via processFactors() during fitting; the user's pdata keeps the
 	# original factor column. augment should produce correct fitted values
@@ -313,9 +343,7 @@ test_that("augment works with factor covariates in the user's data", {
 	# the factor column intact.
 	setup <- .simulated_setup()
 	pdata <- setup$sim$pdata
-	# Random factor with enough variation across units that the dummies
-	# survive processCovs (which drops covariates whose first-period value
-	# is constant across all units).
+	# Random factor with period-1 variation across units.
 	set.seed(13)
 	unit_to_group <- setNames(
 		sample(c("a", "b", "c"), length(unique(pdata$unit)), replace = TRUE),
@@ -339,12 +367,14 @@ test_that("augment works with factor covariates in the user's data", {
 	expect_equal(nrow(aug), nrow(pdata))
 	# Round-trip holds (sanity, not row-alignment proof — see preceding test).
 	expect_equal(aug$.fitted + aug$.resid, aug$y, tolerance = 1e-8)
+	expect_equal(mean(aug$.resid), 0, tolerance = 1e-8)
 	# Factor column is preserved in the output.
 	expect_true("group" %in% names(aug))
 	expect_s3_class(aug$group, "factor")
 })
 
 test_that("augment auto-trims first-period-treated units when present in data", {
+	skip_if_not_installed("lme4")
 	setup <- .simulated_setup()
 	# Take the simulated panel and mark one never-treated unit as treated at
 	# time 1, simulating a real-data panel that needs idCohorts trimming.
@@ -399,20 +429,18 @@ test_that("augment auto-trims first-period-treated units when present in data", 
 	expect_false(u %in% aug$unit)
 	# Round-trip property still holds on the trimmed panel.
 	expect_equal(aug$.fitted + aug$.resid, aug$y, tolerance = 1e-8)
+	expect_equal(mean(aug$.resid), 0, tolerance = 1e-8)
 })
 
 # ------------------------------------------------------------------------------
-# Issue #116 Gap 3: the auto-trim test above asserts only the round-trip
-# identity .fitted + .resid == y, which holds by construction (.resid is
-# defined as y - .fitted) regardless of whether the rows are correctly
-# aligned. The row-order-invariance test at line ~286 is the genuine
-# alignment lock, but it runs on an UNTRIMMED panel. This test is the
-# intersection: it runs the permutation-invariance check on an auto-trimmed
-# fit, so a regression in augment's (unit, time) re-sort along the trim path
-# is caught. It deliberately does NOT assert the .fitted + .resid == y
-# tautology.
+# Issue #116 Gap 3: neither `.fitted + .resid == y` nor `mean(.resid) == 0` in
+# the auto-trim test above detects row misalignment (both are invariant to row
+# order). This test runs the permutation-invariance lock on an auto-trimmed fit
+# so a regression in augment()'s (unit, time) re-sort along the trim path is
+# caught.
 # ------------------------------------------------------------------------------
 test_that("augment row order is invariant after auto-trim of first-period-treated units", {
+	skip_if_not_installed("lme4")
 	setup <- .simulated_setup()
 	pdata <- setup$sim$pdata
 	# Mark one never-treated unit as treated at time 1, so the estimator and
@@ -458,8 +486,8 @@ test_that("augment row order is invariant after auto-trim of first-period-treate
 		broom::augment(res, data = pdata[shuf_idx, ])
 	)
 
-	# Match the shuffled output back to the original by (unit, time) and
-	# require .fitted values to be identical -- the genuine row-order lock.
+	# Match the shuffled output back to the original by (unit, time) -- the
+	# genuine row-order lock.
 	key_o <- paste(aug_orig$unit, aug_orig$time, sep = "_")
 	key_s <- paste(aug_shuf$unit, aug_shuf$time, sep = "_")
 	m <- match(key_o, key_s)
@@ -473,9 +501,9 @@ test_that("augment row order is invariant after auto-trim of first-period-treate
 	expect_equal(nrow(aug_shuf), res$N * res$T)
 })
 
-test_that("augment.etwfe and augment.betwfe work with flat X_ints slot", {
+test_that("augment.fetwfe_etwfe and augment.betwfe work with flat X_ints slot", {
 	setup <- .simulated_setup()
-	res_etwfe <- etwfeWithSimulatedData(setup$sim)
+	res_etwfe <- .etwfe_fixture()
 	aug_etwfe <- broom::augment(res_etwfe, data = setup$sim$pdata)
 	expect_equal(
 		aug_etwfe$.fitted + aug_etwfe$.resid,
@@ -483,13 +511,180 @@ test_that("augment.etwfe and augment.betwfe work with flat X_ints slot", {
 		tolerance = 1e-8
 	)
 
-	res_betwfe <- betwfeWithSimulatedData(setup$sim)
+	res_betwfe <- .betwfe_fixture()
 	aug_betwfe <- broom::augment(res_betwfe, data = setup$sim$pdata)
 	expect_equal(
 		aug_betwfe$.fitted + aug_betwfe$.resid,
 		aug_betwfe$y,
 		tolerance = 1e-8
 	)
+})
+
+test_that("augment restores the fitted intercept with zero-mean residuals across estimators (#591)", {
+	# Slow multi-estimator augment intercept check (#495).
+	skip_on_cran()
+	coefs <- genCoefs(
+		G = 3,
+		T = 5,
+		d = 2,
+		density = 0.5,
+		eff_size = 2,
+		seed = 591
+	)
+	sim <- simulateData(
+		coefs,
+		N = 90,
+		sig_eps_sq = 1,
+		sig_eps_c_sq = 0.5,
+		seed = 591
+	)
+	pd <- sim$pdata
+	# Shift covariates and response away from zero so omitting either
+	# -sum(colMeans(X_ints) * beta) or +y_mean causes a large residual bias.
+	pd$cov1 <- pd$cov1 + 10
+	pd$cov2 <- pd$cov2 - 5
+	pd$y <- pd$y + 3
+
+	base_args <- list(
+		pdata = pd,
+		time_var = "time",
+		unit_var = "unit",
+		treatment = "treatment",
+		covs = c("cov1", "cov2"),
+		response = "y",
+		verbose = FALSE
+	)
+	gls_args <- c(base_args, list(sig_eps_sq = 1, sig_eps_c_sq = 0.5))
+
+	fits <- list(
+		fetwfe_gls_cv = do.call(
+			fetwfe,
+			c(gls_args, list(gls = TRUE, lambda_selection = "cv"))
+		),
+		fetwfe_gls_bic = do.call(
+			fetwfe,
+			c(gls_args, list(gls = TRUE, lambda_selection = "bic"))
+		),
+		fetwfe_ols_cv = do.call(
+			fetwfe,
+			c(base_args, list(gls = FALSE, lambda_selection = "cv"))
+		),
+		fetwfe_add_ridge = do.call(
+			fetwfe,
+			c(gls_args, list(add_ridge = TRUE))
+		),
+		fetwfe_no_covs = do.call(
+			fetwfe,
+			modifyList(gls_args, list(covs = character(0)))
+		),
+		etwfe_gls = do.call(etwfe, gls_args),
+		etwfe_ols = do.call(
+			etwfe,
+			c(base_args, list(sig_eps_sq = 1, sig_eps_c_sq = 0))
+		),
+		betwfe_cv = do.call(
+			betwfe,
+			c(gls_args, list(lambda_selection = "cv"))
+		),
+		betwfe_bic = do.call(
+			betwfe,
+			c(gls_args, list(lambda_selection = "bic"))
+		)
+	)
+
+	for (nm in names(fits)) {
+		aug <- broom::augment(fits[[nm]], data = pd)
+		expect_length(aug$.fitted, nrow(pd))
+		expect_true(all(is.finite(aug$.fitted)), info = nm)
+		expect_equal(mean(aug$.resid), 0, tolerance = 1e-8, info = nm)
+		X_nm <- fetwfe:::.get_X_ints(fits[[nm]])
+		expect_equal(
+			aug$.fitted,
+			fits[[nm]]$y_mean +
+				as.vector(
+					scale(X_nm, center = TRUE, scale = FALSE) %*%
+						fits[[nm]]$beta_hat
+				),
+			tolerance = 1e-8,
+			info = nm
+		)
+	}
+})
+
+test_that("augment matches independent lm.fit() and hand-whitened GLS fitted values (#591)", {
+	coefs <- genCoefs(
+		G = 3,
+		T = 5,
+		d = 2,
+		density = 0.5,
+		eff_size = 2,
+		seed = 591
+	)
+	sim <- simulateData(
+		coefs,
+		N = 90,
+		sig_eps_sq = 1,
+		sig_eps_c_sq = 0.5,
+		seed = 591
+	)
+	pd <- sim$pdata
+	pd$cov1 <- pd$cov1 + 10
+	pd$cov2 <- pd$cov2 - 5
+	pd$y <- pd$y + 3
+	pd_sorted <- pd[order(pd$unit, pd$time), , drop = FALSE]
+
+	# OLS reference (sig_eps_c_sq = 0): compare element-wise against stats::lm.fit().
+	ef_ols <- etwfe(
+		pdata = pd,
+		time_var = "time",
+		unit_var = "unit",
+		treatment = "treatment",
+		covs = c("cov1", "cov2"),
+		response = "y",
+		sig_eps_sq = 1,
+		sig_eps_c_sq = 0,
+		verbose = FALSE
+	)
+	aug_ols <- broom::augment(ef_ols, data = pd)
+	lm_ref <- stats::lm.fit(cbind(1, ef_ols$X_ints), pd_sorted$y)
+	expect_equal(
+		aug_ols$.fitted,
+		unname(lm_ref$fitted.values),
+		tolerance = 1e-8
+	)
+	expect_equal(aug_ols$.resid, unname(lm_ref$residuals), tolerance = 1e-8)
+
+	# GLS reference (sig_eps_sq = 1, sig_eps_c_sq = 0.5): hand-whitened block-GLS
+	# with an explicit intercept column via qr.solve().
+	ef_gls <- etwfe(
+		pdata = pd,
+		time_var = "time",
+		unit_var = "unit",
+		treatment = "treatment",
+		covs = c("cov1", "cov2"),
+		response = "y",
+		sig_eps_sq = 1,
+		sig_eps_c_sq = 0.5,
+		verbose = FALSE
+	)
+	aug_gls <- broom::augment(ef_gls, data = pd)
+	T_val <- ef_gls$T
+	N_val <- ef_gls$N
+	Sigma <- diag(1, T_val) + matrix(0.5, T_val, T_val)
+	eig <- eigen(Sigma, symmetric = TRUE)
+	S_inv_half <- eig$vectors %*% diag(1 / sqrt(eig$values)) %*% t(eig$vectors)
+	X_int_gls <- cbind(1, ef_gls$X_ints)
+	Xw <- X_int_gls
+	yw <- pd_sorted$y
+	for (i in seq_len(N_val)) {
+		idx <- ((i - 1L) * T_val + 1L):(i * T_val)
+		Xw[idx, ] <- S_inv_half %*% X_int_gls[idx, , drop = FALSE]
+		yw[idx] <- as.vector(S_inv_half %*% pd_sorted$y[idx])
+	}
+	gls_coef <- qr.solve(Xw, yw)
+	gls_fitted <- as.vector(X_int_gls %*% gls_coef)
+	expect_equal(aug_gls$.fitted, gls_fitted, tolerance = 1e-8)
+	expect_equal(aug_gls$.resid, pd_sorted$y - gls_fitted, tolerance = 1e-8)
 })
 
 # ------------------------------------------------------------------------------
@@ -527,41 +722,84 @@ test_that("tidy.eventStudy respects conf.int = FALSE", {
 	expect_false("conf.high" %in% names(td))
 })
 
-test_that("tidy.eventStudy recomputes CIs at a custom conf.level", {
-	res <- .fetwfe_fixture()
+test_that("tidy.eventStudy passes through the object's ci_low/ci_high (Option B, #197)", {
+	# As of #197 (Option B), tidy.eventStudy() PASSES THROUGH the eventStudy
+	# object's stored `ci_low` / `ci_high` (reflecting the fit's `ci_type`)
+	# rather than recomputing `estimate +/- z * se` at `conf.level`. So the CI
+	# columns equal `es$ci_low` / `es$ci_high` and do NOT change with
+	# `conf.level`. (This is the cross-surface-consistency fix: tidy now agrees
+	# with print / summary / plot / simultaneousCIs under the default.)
+	res <- .fetwfe_fixture() # default ci_type = "simultaneous"
 	es <- eventStudy(res)
+	fin <- is.finite(es$se)
+
 	td_95 <- broom::tidy(es, conf.level = 0.95)
 	td_99 <- broom::tidy(es, conf.level = 0.99)
-	# 99% widths should be wider than 95% widths everywhere (allowing
-	# tiny floating-point slack).
-	expect_true(all(
-		(td_99$conf.high - td_99$conf.low) >=
-			(td_95$conf.high - td_95$conf.low) - 1e-10
-	))
+
+	# Pass-through: CI columns equal the object's stored bounds (finite rows).
+	expect_equal(td_95$conf.low[fin], es$ci_low[fin])
+	expect_equal(td_95$conf.high[fin], es$ci_high[fin])
+	# conf.level no longer alters the event-study CI columns (pass-through).
+	expect_equal(td_99$conf.low, td_95$conf.low)
+	expect_equal(td_99$conf.high, td_95$conf.high)
+})
+
+test_that("tidy.eventStudy localizes error when required columns are missing", {
+	# Parallels the guard PR #150 added to tidy.cohortStudy(). If a user
+	# mutated the `eventStudy` frame to drop a required column, the call
+	# should report which column is missing rather than producing a
+	# cryptic "differing number of rows" error from `data.frame()`.
+	res <- .fetwfe_fixture()
+	es <- eventStudy(res)
+	# Drop a single required column.
+	es_broken <- es
+	es_broken$se <- NULL
+	expect_error(
+		broom::tidy(es_broken),
+		"missing required columns: se"
+	)
+	# Drop two required columns; both are listed in the error message.
+	es_broken2 <- es
+	es_broken2$se <- NULL
+	es_broken2$p_value <- NULL
+	expect_error(
+		broom::tidy(es_broken2),
+		"missing required columns: se, p_value"
+	)
+	# As of #197 (Option B) the CI columns ARE required: tidy.eventStudy()
+	# now PASSES THROUGH `ci_low` / `ci_high` (reflecting the fit's `ci_type`)
+	# rather than recomputing them, so dropping them fires the guard.
+	es_no_ci <- es
+	es_no_ci$ci_low <- NULL
+	es_no_ci$ci_high <- NULL
+	expect_error(
+		broom::tidy(es_no_ci),
+		"missing required columns: ci_low, ci_high"
+	)
 })
 
 test_that("FETWFE_tes carries cohort_times slot (simulator convention)", {
 	setup <- .simulated_setup()
 	tes <- getTes(setup$coefs)
 	expect_true(!is.null(tes$cohort_times))
-	# Simulator convention: cohort r adopts at calendar time r + 1.
+	# Simulator convention: cohort g adopts at calendar time g + 1.
 	expect_equal(tes$cohort_times, as.integer(seq_len(tes$R) + 1L))
 })
 
 test_that("FETWFE_tes cohort_times agree with simulateData()'s actual cohort assignment (assertion guarding the convention)", {
 	# Cross-class invariant: `getTes(coefs)$cohort_times` is supposed to label
-	# cohorts the same way `fetwfe(simulateData(coefs))$catt_df$Cohort` does,
+	# cohorts the same way `fetwfe(simulateData(coefs))$catt_df$cohort` does,
 	# so `tidy.FETWFE_tes` rows align with `tidy.<estimator>` rows on the
 	# same simulated panel. If `simulateData()` ever changes its cohort-
 	# assignment scheme (e.g., adopts at non-sequential times), this test
 	# fails and `getTes()` needs to be updated to derive `cohort_times` from
 	# whatever new convention the simulator uses.
 	setup <- .simulated_setup()
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	tes <- getTes(setup$coefs)
-	# `catt_df$Cohort` is character ("2", "3", ...); coerce to integer for
+	# `catt_df$cohort` is character ("2", "3", ...); coerce to integer for
 	# comparison.
-	cohort_labels_from_fit <- as.integer(res$catt_df$Cohort)
+	cohort_labels_from_fit <- as.integer(res$catt_df$cohort)
 	expect_equal(cohort_labels_from_fit, tes$cohort_times)
 })
 
@@ -597,7 +835,7 @@ test_that("tidy.FETWFE_tes has NA_real_ for SE columns and Cohort <time> terms",
 # Dispatch
 # ------------------------------------------------------------------------------
 
-test_that("broom S3 methods are registered AND dispatch correctly for fetwfe / etwfe / betwfe", {
+test_that("broom S3 methods dispatch correctly for fetwfe / fetwfe_etwfe / betwfe", {
 	skip_if_not_installed("broom")
 	# Replaces a prior tautology (calling `broom::tidy(res)` twice and
 	# asserting identity) that passed even when no S3 method was
@@ -618,9 +856,9 @@ test_that("broom S3 methods are registered AND dispatch correctly for fetwfe / e
 	# assertion fails.
 	setup <- .simulated_setup()
 	fits <- list(
-		fetwfe = fetwfeWithSimulatedData(setup$sim),
-		etwfe = etwfeWithSimulatedData(setup$sim),
-		betwfe = betwfeWithSimulatedData(setup$sim)
+		fetwfe = .fetwfe_fixture(),
+		etwfe = .etwfe_fixture(),
+		betwfe = .betwfe_fixture()
 	)
 	for (cls in names(fits)) {
 		res <- fits[[cls]]
@@ -633,7 +871,7 @@ test_that("broom S3 methods are registered AND dispatch correctly for fetwfe / e
 	}
 	# Belt-and-suspenders: also confirm the method name lookups succeed
 	# (catches renames even when registration is intact).
-	for (cls in c("fetwfe", "etwfe", "betwfe")) {
+	for (cls in c("fetwfe", "fetwfe_etwfe", "betwfe")) {
 		for (gen in c("tidy", "glance", "augment")) {
 			expect_false(
 				is.null(getS3method(gen, cls, optional = TRUE)),
@@ -657,7 +895,7 @@ test_that("broom S3 methods are registered AND dispatch correctly for fetwfe / e
 # ------------------------------------------------------------------------------
 test_that("tidy.FETWFE_tes accepts conf.int and conf.level (#84 item 14)", {
 	coefs <- genCoefs(
-		R = 3,
+		G = 3,
 		T = 6,
 		d = 2,
 		density = 0.5,
@@ -729,7 +967,7 @@ test_that("augment.fetwfe dispatches when indep_counts was supplied", {
 	expect_true(is.numeric(setup$sim$indep_counts))
 	expect_true(all(setup$sim$indep_counts >= 0))
 
-	res <- fetwfeWithSimulatedData(setup$sim)
+	res <- .fetwfe_fixture()
 	# The fit carries the indep-counts-used flag set to TRUE.
 	expect_true(isTRUE(res$indep_counts_used))
 
@@ -739,4 +977,33 @@ test_that("augment.fetwfe dispatches when indep_counts was supplied", {
 	expect_true(all(c(".fitted", ".resid") %in% names(aug)))
 	expect_true(is.numeric(aug$.fitted))
 	expect_true(all(is.finite(aug$.fitted)))
+})
+
+# ------------------------------------------------------------------------------
+# (#185 G5): tidy.eventStudy()'s own required-columns guard. The validator path
+# (missing fit slots at eventStudy() construction) is covered in
+# test-event-study-no-silent-swallow-174.R; this exercises the guard at the
+# tidy layer, on an eventStudy frame that is missing a required column.
+# ------------------------------------------------------------------------------
+test_that("tidy.eventStudy errors clearly when a required column is missing (#185 G5)", {
+	skip_if_not_installed("broom")
+	es <- data.frame(
+		event_time = 0:1,
+		n_cohorts = c(2L, 2L),
+		estimate = c(0.10, 0.20),
+		se = c(0.05, 0.06),
+		ci_low = c(0.00, 0.08),
+		ci_high = c(0.20, 0.32),
+		p_value = c(0.045, 0.030)
+	)
+	class(es) <- c("eventStudy", "data.frame")
+	# Positive control: the complete frame tidies without error.
+	expect_no_error(broom::tidy(es))
+	# Drop a required column -> the tidy-layer guard fires with a clear message.
+	es$se <- NULL
+	expect_error(
+		broom::tidy(es),
+		"tidy.eventStudy(): input is missing required columns: se",
+		fixed = TRUE
+	)
 })

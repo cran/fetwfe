@@ -31,7 +31,7 @@
 #'   `is.character(time_var) is not TRUE` style to named, actionable
 #'   lines naming the arg, the expected shape, and (when feasible) the
 #'   received shape (GitHub #84). The message header is
-#'   `"Invalid inputs:"` — deliberately caller-agnostic so error text
+#'   `"Invalid inputs:"` --- deliberately caller-agnostic so error text
 #'   stays byte-identical across the four entry points (locked by the
 #'   PR #103 snapshot tests).
 #' @keywords internal
@@ -73,12 +73,17 @@ checkEtwfeInputs <- function(
 	)
 }
 
-#' Core Estimation Logic for Extended Two-Way Fixed Effects
+#' Shared OLS estimator core for etwfe() and twfeCovs()
 #'
 #' @description
-#' This function implements the core estimation steps of the ETWFE methodology.
-#' It takes a pre-processed design matrix and response, handles variance components, performs
-#' ordinary least squares regression, and calculates treatment effects and their standard errors.
+#' This function implements the core OLS estimation steps shared by the ETWFE
+#' and twfeCovs methodologies (unified in #327). It takes a pre-processed design
+#' matrix and response, handles variance components, performs ordinary least
+#' squares regression, and calculates treatment effects and their standard
+#' errors. The `is_twfe_covs` flag selects the treatment-effect basis: the full
+#' ETWFE design (one base effect per treated cohort-period plus covariate
+#' interactions) when `FALSE`, or the collapsed twfeCovs design (one effect per
+#' cohort, no interactions) when `TRUE`.
 #'
 #' @param X_ints The design matrix with all fixed effects, covariates, treatment
 #'   dummies, and their interactions, as produced by `prepXints`.
@@ -94,9 +99,9 @@ checkEtwfeInputs <- function(
 #' @param first_inds A numeric vector indicating the starting column index for
 #'   each cohort's first treatment effect within the treatment effect block.
 #' @param indep_counts (Optional) An integer vector of counts for how many units
-#'   appear in the untreated cohort plus each of the other `R` cohorts, derived
-#'   from an independent dataset. Used for asymptotically exact standard errors for
-#'   the ATT. Default is `NA`.
+#'   appear in the untreated cohort plus each of the other `G` cohorts, derived
+#'   from an independent dataset. See the exported wrapper `etwfe()` for
+#'   details. Default is `NA`.
 #' @param sig_eps_sq (Optional) Numeric; the known variance of the observation-level
 #'   IID noise. If `NA`, it will be estimated. Default is `NA`.
 #' @param sig_eps_c_sq (Optional) Numeric; the known variance of the unit-level IID
@@ -106,11 +111,19 @@ checkEtwfeInputs <- function(
 #'   95% CIs). Default is 0.05.
 #' @param add_ridge (Optional) Logical; if `TRUE`, adds a small L2 penalty to
 #'   the untransformed coefficients to stabilize estimation. Default is `FALSE`.
-#' @param se_type Character; the standard-error type, one of `"default"` (the
-#'   package's Assumption-F1-based standard error from the paper) or `"cluster"`
-#'   (an experimental unit-clustered Liang-Zeger sandwich SE on the
-#'   OLS-selected support). See the exported wrapper `etwfe()` for details.
-#'   Default is `"default"`.
+#' @param se_type Character; the standard-error type, one of `"default"`
+#'   (tight Gaussian variance under (Psi-IF)),
+#'   `"conservative"` (Cauchy-Schwarz upper bound from Theorem 6.4(c) for
+#'   non-(Psi-IF) propensity estimators), or `"cluster"` (experimental
+#'   unit-clustered Liang-Zeger sandwich SE).
+#'   See the exported wrapper `etwfe()` for details. Default is
+#'   `"default"`.
+#' @param is_twfe_covs Logical; selects the treatment-effect basis. `FALSE`
+#'   (default) uses the full ETWFE design; `TRUE` uses the collapsed twfeCovs
+#'   design (one effect per cohort, no covariate interactions). The flag is
+#'   forwarded to `prep_for_etwfe_regression()` to narrow the GLS design and
+#'   selects the matching index bookkeeping inside this function. Default is
+#'   `FALSE`.
 #'
 #' @details
 #' The function executes the following main steps:
@@ -142,9 +155,8 @@ checkEtwfeInputs <- function(
 #'     point estimate and SE, using both in-sample probabilities and
 #'     independent probabilities when `indep_counts` is provided.
 #' }
-#' The standard errors for CATTs are asymptotically exact. For ATT, if
-#' `indep_counts` are provided, the SE is asymptotically exact; otherwise, it
-#' is asymptotically conservative.
+#' The standard errors for CATTs are asymptotically exact; for the ATT's, see
+#' `se_type`.
 #'
 #' @return A list containing detailed estimation results:
 #'   \item{in_sample_att_hat}{Estimated overall ATT using in-sample cohort probabilities.}
@@ -153,12 +165,12 @@ checkEtwfeInputs <- function(
 #'   \item{indep_att_hat}{Estimated overall ATT using `indep_counts` cohort probabilities (NA if `indep_counts` not provided).}
 #'   \item{indep_att_se}{Standard error for `indep_att_hat` (NA if not applicable).}
 #'   \item{catt_hats}{A named vector of estimated CATTs for each cohort.}
-#'   \item{catt_ses}{A named vector of SEs for `catt_hats` (NA when the Gram matrix is not invertible).}
-#'   \item{catt_df}{A data.frame summarizing CATTs, SEs, and confidence intervals.}
+#'   \item{catt_ses}{See `catt_ses` in `?etwfe`'s or `?twfeCovs`'s value.}
+#'   \item{catt_df}{A data frame (with S3 class `c("catt_df", "data.frame")`) summarizing CATTs (`cohort`, `estimate`, `se`, `ci_low`, `ci_high`, `p_value`). The `catt_df` S3 class makes `[[` / `$` / `[` access on the pre-1.11.0 Title-Case column names `stop()` with a migration message pointing to the new name.}
 #'   \item{beta_hat}{The vector of estimated coefficients in the *original*
-#'     space (no bridge fusion transformation; etwfe is pure OLS).}
+#'     space (no bridge fusion transformation; the OLS path is pure OLS).}
 #'   \item{treat_inds}{Indices in `beta_hat` corresponding to base treatment effects.}
-#'   \item{treat_int_inds}{Indices in `beta_hat` corresponding to treatment-covariate interactions.}
+#'   \item{treat_int_inds}{Indices in `beta_hat` corresponding to treatment-covariate interactions (`NULL` when `d == 0` or for `twfeCovs`).}
 #'   \item{cohort_probs}{Estimated cohort probabilities conditional on being treated, from `in_sample_counts`.}
 #'   \item{indep_cohort_probs}{Estimated cohort probabilities from `indep_counts` (NA if not provided).}
 #'   \item{sig_eps_sq}{The (possibly estimated) variance of observation-level noise.}
@@ -166,12 +178,12 @@ checkEtwfeInputs <- function(
 #'   \item{X_ints}{The original input design matrix from `prepXints`.}
 #'   \item{y}{The original input centered response vector from `prepXints`.}
 #'   \item{X_final}{The design matrix after GLS weighting (no fusion
-#'     transformation for `etwfe_core`).}
-#'   \item{y_final}{The response vector after GLS weighting.}
-#'   \item{N, T, R, d, p}{Dimensions used in estimation.}
+#'     transformation on the OLS path).}
+#'   \item{y_final}{See `y_final` in `?etwfe`'s or `?twfeCovs`'s value.}
+#'   \item{N, T, G, d, p}{Dimensions used in estimation.}
 #' @keywords internal
 #' @noRd
-etwfe_core <- function(
+.ols_estimator_core <- function(
 	X_ints,
 	y,
 	in_sample_counts,
@@ -187,9 +199,13 @@ etwfe_core <- function(
 	verbose = FALSE,
 	alpha = 0.05,
 	add_ridge = FALSE,
-	se_type = "default"
+	se_type = "default",
+	is_twfe_covs = FALSE
 ) {
-	se_type <- match.arg(se_type, c("default", "cluster"))
+	se_type <- match.arg(
+		se_type,
+		c("default", "conservative", "cluster")
+	)
 	ret <- check_etwfe_core_inputs(
 		in_sample_counts = in_sample_counts,
 		N = N,
@@ -202,13 +218,13 @@ etwfe_core <- function(
 		add_ridge = add_ridge
 	)
 
-	R <- ret$R
+	G <- ret$G
 	c_names <- ret$c_names
 	indep_count_data_available <- ret$indep_count_data_available
 
 	rm(ret)
 
-	stopifnot(length(c_names) == R)
+	stopifnot(length(c_names) == G)
 
 	res <- prep_for_etwfe_regression(
 		verbose = verbose,
@@ -219,7 +235,7 @@ etwfe_core <- function(
 		X_mod = X_ints, # Don't transform matrix
 		N = N,
 		T = T,
-		R = R,
+		G = G,
 		d = d,
 		p = p,
 		num_treats = num_treats,
@@ -228,12 +244,12 @@ etwfe_core <- function(
 		in_sample_counts = in_sample_counts,
 		indep_count_data_available = indep_count_data_available,
 		indep_counts = indep_counts,
-		is_fetwfe = FALSE
+		is_fetwfe = FALSE,
+		is_twfe_covs = is_twfe_covs
 	)
 
 	X_final_scaled <- res$X_final_scaled
 	y_final <- res$y_final
-	scale_center <- res$scale_center
 	scale_scale <- res$scale_scale
 	cohort_probs <- res$cohort_probs
 	cohort_probs_overall <- res$cohort_probs_overall
@@ -243,8 +259,48 @@ etwfe_core <- function(
 	lambda_ridge <- res$lambda_ridge
 	sig_eps_sq <- res$sig_eps_sq
 	sig_eps_c_sq <- res$sig_eps_c_sq
+	twfe_covs_treat_inds <- res$twfe_covs_treat_inds
 
 	rm(res)
+
+	# Effective parameter count: the width of the (possibly collapsed) design.
+	# Read it from the design itself rather than re-deriving the formula, so the
+	# width is single-sourced -- p for etwfe, the collapsed width for twfeCovs
+	# (#337).
+	p_eff <- ncol(X_final)
+
+	# Treatment-effect index bookkeeping. The full ETWFE design carries one base
+	# effect per treated (cohort, period) plus covariate interactions; the
+	# twfeCovs design (#327) collapses to a single effect per cohort. We set the
+	# treatment indices, the effective treatment count (num_treats_eff), and the
+	# per-cohort first-index basis (first_inds_basis). The passed-in `first_inds`
+	# (pre-collapse column offsets) is left untouched so it keeps one meaning
+	# throughout (#337).
+	if (is_twfe_covs) {
+		# treat_inds is the single source of truth from
+		# .collapse_design_for_twfe_covs() (the owner of the collapsed-design
+		# column layout); we do not re-derive "treatment = trailing G columns"
+		# here (#337).
+		treat_inds <- twfe_covs_treat_inds
+		treat_int_inds <- c()
+		num_treats_eff <- G
+		first_inds_basis <- 1:G
+	} else {
+		num_treats_eff <- num_treats
+		first_inds_basis <- first_inds
+		# Indices corresponding to base treatment effects
+		ti <- .compute_treat_inds(
+			G = G,
+			T = T,
+			d = d,
+			num_treats = num_treats,
+			p = p
+		)
+		treat_inds <- ti$treat_inds
+		treat_int_inds <- ti$treat_int_inds
+	}
+
+	stopifnot(length(treat_inds) == num_treats_eff)
 
 	#
 	#
@@ -256,29 +312,42 @@ etwfe_core <- function(
 
 	stopifnot(all(!is.na(df)))
 	stopifnot("y" %in% colnames(df))
-
-	t0 <- Sys.time()
+	# Universal shape invariant: p_eff predictors plus the response. Holds on both
+	# the ETWFE basis (p_eff = p) and the collapsed twfeCovs basis (#337).
+	stopifnot(ncol(df) == p_eff + 1)
 
 	# Response already centered; no intercept needed
 	fit <- lm(y ~ . + 0, df)
 
+	# scale_scale has one entry per design column (p_eff) on both bases. Together
+	# with the ncol(df) == p_eff + 1 invariant above (which pins coef(fit) to
+	# p_eff), this keeps the element-wise division below from silently recycling
+	# (#337).
+	stopifnot(length(scale_scale) == p_eff)
+
 	beta_hat_slopes <- coef(fit) / scale_scale
 
-	stopifnot(length(beta_hat_slopes) == p)
-	stopifnot(all(!is.na(beta_hat_slopes)))
-
-	# Indices corresponding to base treatment effects
-	ti <- .compute_treat_inds(
-		R = R,
-		T = T,
-		d = d,
-		num_treats = num_treats,
-		p = p
-	)
-	treat_inds <- ti$treat_inds
-	treat_int_inds <- ti$treat_int_inds
-
-	stopifnot(length(treat_inds) == num_treats)
+	stopifnot(length(beta_hat_slopes) == p_eff)
+	# A rank-deficient design (perfectly collinear covariates -- e.g. one covariate
+	# a linear function of another -- or an otherwise singular design) makes `lm()`
+	# return NA coefficients for the aliased columns. Report the cause and the
+	# `add_ridge` escape hatch instead of the bare `all(!is.na(...))` assertion
+	# (#395). Column names are positional here, so they are not named. The
+	# small-cohort cause is caught earlier by `.check_cohort_rank_for_ols()` (for
+	# `etwfe()`); this covers every other rank-deficiency cause, for both estimators.
+	if (anyNA(beta_hat_slopes)) {
+		stop(
+			"The design matrix is rank-deficient: the ordinary-least-squares fit ",
+			"could not identify ",
+			sum(is.na(beta_hat_slopes)),
+			" coefficient(s) (aliased columns receive NA estimates). This happens ",
+			"when covariates are perfectly collinear or the design is otherwise ",
+			"singular; standard errors are unavailable. Drop the redundant ",
+			"covariate(s), or set `add_ridge = TRUE` to estimate treatment effects ",
+			"with a small amount of ridge regularization.",
+			call. = FALSE
+		)
+	}
 
 	# If using ridge regularization, multiply the "naive" estimated coefficients
 	# by 1 + lambda_ridge, similar to suggestion in original elastic net paper.
@@ -293,10 +362,10 @@ etwfe_core <- function(
 
 	stopifnot(all(!is.na(tes)))
 
-	stopifnot(length(tes) == num_treats)
+	stopifnot(length(tes) == num_treats_eff)
 
-	stopifnot(length(first_inds) == R)
-	stopifnot(max(first_inds) <= num_treats)
+	stopifnot(length(first_inds_basis) == G)
+	stopifnot(max(first_inds_basis) <= num_treats_eff)
 
 	#
 	#
@@ -309,18 +378,18 @@ etwfe_core <- function(
 		X_final = X_final, # This is X_mod * GLS_transform_matrix
 		sel_feat_inds = NULL, # OLS path: no penalty selection occurred
 		treat_inds = treat_inds, # Global indices for treatment effects
-		num_treats = num_treats,
-		first_inds = first_inds,
-		sel_treat_inds_shifted = seq_len(num_treats),
+		num_treats = num_treats_eff,
+		first_inds = first_inds_basis,
+		sel_treat_inds_shifted = seq_len(num_treats_eff),
 		c_names = c_names,
 		tes = tes, # Treatment effect estimates (beta_hat_slopes[treat_inds])
 		sig_eps_sq = sig_eps_sq,
-		R = R,
+		G = G,
 		N = N,
 		T = T,
 		fused = FALSE,
 		calc_ses = TRUE,
-		include_selected = FALSE, # etwfe has no bridge selection
+		include_selected = FALSE, # OLS path has no bridge selection
 		alpha = alpha,
 		se_type = se_type,
 		y_final = y_final
@@ -337,8 +406,8 @@ etwfe_core <- function(
 
 	rm(res)
 
-	stopifnot(nrow(psi_mat) == num_treats)
-	stopifnot(ncol(psi_mat) == R)
+	stopifnot(nrow(psi_mat) == num_treats_eff)
+	stopifnot(ncol(psi_mat) == G)
 
 	#
 	#
@@ -347,67 +416,58 @@ etwfe_core <- function(
 	#
 
 	# Get overal estimated ATT!
-	stopifnot(length(tes) == num_treats)
+	stopifnot(length(tes) == num_treats_eff)
 	stopifnot(nrow(psi_mat) == length(tes))
 
-	in_sample_te_results <- getTeResultsOLS(
-		sig_eps_sq = sig_eps_sq,
-		N = N,
-		T = T,
-		R = R,
-		num_treats = num_treats,
-		cohort_tes = cohort_tes, # CATTs (point estimates)
-		cohort_probs = cohort_probs, # In-sample pi_r | treated
-		psi_mat = psi_mat,
-		gram_inv = gram_inv,
-		tes = tes, # Untransformed treatment effect estimates beta_hat[treat_inds]
-		cohort_probs_overall = cohort_probs_overall, # In-sample pi_r (unconditional on treated)
-		first_inds = first_inds,
-		calc_ses = calc_ses,
-		indep_probs = FALSE,
-		se_type = se_type,
-		sandwich_full = sandwich_full,
-		treat_block_mask = treat_block_mask
-	)
-
-	in_sample_att_hat <- in_sample_te_results$att_hat
-	in_sample_att_se <- in_sample_te_results$att_te_se
-	in_sample_att_se_no_prob <- in_sample_te_results$att_te_se_no_prob
-
-	if (indep_count_data_available) {
-		indep_te_results <- getTeResultsOLS(
+	att_pair <- .compute_att_pair(
+		te_fn_name = "getTeResultsOLS",
+		base_args = list(
 			sig_eps_sq = sig_eps_sq,
 			N = N,
 			T = T,
-			R = R,
-			num_treats = num_treats,
-			cohort_tes = cohort_tes,
-			cohort_probs = indep_cohort_probs, # indep pi_r | treated
+			G = G,
+			num_treats = num_treats_eff,
+			cohort_tes = cohort_tes, # CATTs (point estimates)
 			psi_mat = psi_mat,
 			gram_inv = gram_inv,
-			tes = tes,
-			cohort_probs_overall = indep_cohort_probs_overall, # indep pi_r (unconditional)
-			first_inds = first_inds,
+			tes = tes, # Untransformed treatment effect estimates beta_hat[treat_inds]
 			calc_ses = calc_ses,
-			indep_probs = TRUE,
 			se_type = se_type,
 			sandwich_full = sandwich_full,
 			treat_block_mask = treat_block_mask
-		)
-		indep_att_hat <- indep_te_results$att_hat
-		indep_att_se <- indep_te_results$att_te_se
-	} else {
-		indep_att_hat <- NA
-		indep_att_se <- NA
-	}
+		),
+		in_sample_probs = list(
+			cohort_probs = cohort_probs, # In-sample pi_g | treated
+			cohort_probs_overall = cohort_probs_overall # In-sample pi_g (unconditional on treated)
+		),
+		indep_probs_args = list(
+			cohort_probs = indep_cohort_probs, # indep pi_g | treated
+			cohort_probs_overall = indep_cohort_probs_overall # indep pi_g (unconditional)
+		),
+		indep_count_data_available = indep_count_data_available
+	)
+
+	in_sample_att_hat <- att_pair$in_sample_att_hat
+	in_sample_att_se <- att_pair$in_sample_att_se
+	in_sample_att_se_no_prob <- att_pair$in_sample_att_se_no_prob
+	in_sample_att_var_1 <- att_pair$in_sample_att_var_1
+	in_sample_att_var_2 <- att_pair$in_sample_att_var_2
+	indep_att_hat <- att_pair$indep_att_hat
+	indep_att_se <- att_pair$indep_att_se
+	indep_att_var_1 <- att_pair$indep_att_var_1
+	indep_att_var_2 <- att_pair$indep_att_var_2
 
 	return(list(
 		in_sample_att_hat = in_sample_att_hat,
 		in_sample_att_se = in_sample_att_se,
 		in_sample_att_se_no_prob = in_sample_att_se_no_prob,
+		in_sample_att_var_1 = in_sample_att_var_1,
+		in_sample_att_var_2 = in_sample_att_var_2,
 		indep_att_hat = indep_att_hat,
 		indep_att_se = indep_att_se,
-		catt_hats = cohort_tes, # Already named if applicable from getCohortATTsFinal
+		indep_att_var_1 = indep_att_var_1,
+		indep_att_var_2 = indep_att_var_2,
+		catt_hats = cohort_tes, # Already named by getCohortATTsFinal
 		catt_ses = cohort_te_ses, # Already named if applicable
 		catt_df = cohort_te_df,
 		beta_hat = beta_hat_slopes, # Untransformed slopes
@@ -425,9 +485,21 @@ etwfe_core <- function(
 		y_final = y_final,
 		N = N,
 		T = T,
-		R = R,
+		G = G,
 		d = d,
-		p = p,
+		p = p_eff,
 		calc_ses = calc_ses
 	))
+}
+
+
+#' ETWFE OLS estimator core (thin wrapper over `.ols_estimator_core()`)
+#'
+#' Forwards to [.ols_estimator_core()] with the full ETWFE treatment basis
+#' (`is_twfe_covs = FALSE`). Retained as a named function because `etwfe()`
+#' passes it as `core_fn` to `.assemble_ols_estimator()`.
+#' @keywords internal
+#' @noRd
+etwfe_core <- function(...) {
+	.ols_estimator_core(..., is_twfe_covs = FALSE)
 }

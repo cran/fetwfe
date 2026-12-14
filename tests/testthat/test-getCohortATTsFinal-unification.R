@@ -10,13 +10,6 @@ library(fetwfe)
 #   fused = TRUE,  include_selected = TRUE   →  FETWFE
 #   fused = FALSE, include_selected = TRUE   →  BETWFE
 #   fused = TRUE,  include_selected = FALSE  →  no real caller; API lockdown
-#
-# Test 1 freezes the legacy OLS implementation as an inline closure so the
-# refactored function can be asserted equal to it. The closure
-# is the pre-#118 source of getCohortATTsFinalOLS() copied here verbatim
-# (with comments preserved). Future maintainers can re-execute the closure
-# against the unified function to confirm the equivalence still
-# holds even after later refactors.
 
 # ---- Fixture --------------------------------------------------------------
 
@@ -24,13 +17,13 @@ library(fetwfe)
 	set.seed(seed)
 	N <- 8L
 	T <- 4L
-	R <- 2L
+	G <- 2L
 	d <- 2L
 	num_treats <- 3L + 2L
-	p <- (R + T - 1L + d) + num_treats + 4L
+	p <- (G + T - 1L + d) + num_treats + 4L
 	X_final <- matrix(rnorm(N * T * p), nrow = N * T, ncol = p)
 	y_final <- rnorm(N * T)
-	treat_inds <- seq.int(R + T - 1L + d + 1L, R + T - 1L + d + num_treats)
+	treat_inds <- seq.int(G + T - 1L + d + 1L, G + T - 1L + d + num_treats)
 	first_inds <- c(1L, 4L)
 	c_names <- c("Cohort1", "Cohort2")
 	tes <- rnorm(num_treats)
@@ -39,7 +32,7 @@ library(fetwfe)
 		y_final = y_final,
 		N = N,
 		T = T,
-		R = R,
+		G = G,
 		p = p,
 		num_treats = num_treats,
 		treat_inds = treat_inds,
@@ -62,7 +55,7 @@ library(fetwfe)
 	c_names,
 	tes,
 	sig_eps_sq,
-	R,
+	G,
 	N,
 	T,
 	p,
@@ -107,55 +100,55 @@ library(fetwfe)
 		treat_block_mask <- res$treat_block_mask
 	}
 
-	cohort_tes <- rep(as.numeric(NA), R)
-	cohort_te_ses <- rep(as.numeric(NA), R)
-	psi_mat <- matrix(0, num_treats, R)
+	cohort_tes <- rep(as.numeric(NA), G)
+	cohort_te_ses <- rep(as.numeric(NA), G)
+	psi_mat <- matrix(0, num_treats, G)
 
-	for (r in 1:R) {
-		inds_r <- fetwfe:::.cohort_block_inds(r, R, first_inds, num_treats)
-		first_ind_r <- inds_r[1]
-		last_ind_r <- inds_r[length(inds_r)]
+	for (g in 1:G) {
+		inds_g <- fetwfe:::.cohort_block_inds(g, G, first_inds, num_treats)
+		first_ind_g <- inds_g[1]
+		last_ind_g <- inds_g[length(inds_g)]
 
-		stopifnot(last_ind_r >= first_ind_r)
-		stopifnot(all(first_ind_r:last_ind_r %in% 1:num_treats))
+		stopifnot(last_ind_g >= first_ind_g)
+		stopifnot(all(first_ind_g:last_ind_g %in% 1:num_treats))
 
-		cohort_tes[r] <- mean(tes[first_ind_r:last_ind_r])
+		cohort_tes[g] <- mean(tes[first_ind_g:last_ind_g])
 
-		psi_r <- fetwfe:::getPsiRUnfused(
-			first_ind_r,
-			last_ind_r,
+		psi_g <- fetwfe:::getPsiGUnfused(
+			first_ind_g,
+			last_ind_g,
 			sel_treat_inds_shifted = 1:num_treats
 		)
-		stopifnot(length(psi_r) == num_treats)
-		psi_mat[, r] <- psi_r
+		stopifnot(length(psi_g) == num_treats)
+		psi_mat[, g] <- psi_g
 
 		if (calc_ses) {
 			if (identical(se_type, "cluster")) {
-				psi_r_full <- numeric(length(treat_block_mask))
-				psi_r_full[treat_block_mask] <- psi_r
-				cohort_te_ses[r] <- sqrt(max(
+				psi_g_full <- numeric(length(treat_block_mask))
+				psi_g_full[treat_block_mask] <- psi_g
+				cohort_te_ses[g] <- sqrt(max(
 					as.numeric(
-						t(psi_r_full) %*%
+						t(psi_g_full) %*%
 							sandwich_full %*%
-							psi_r_full
+							psi_g_full
 					),
 					0
 				))
 			} else {
-				cohort_te_ses[r] <- sqrt(
+				cohort_te_ses[g] <- sqrt(
 					sig_eps_sq *
-						as.numeric(t(psi_r) %*% gram_inv %*% psi_r) /
+						as.numeric(t(psi_g) %*% gram_inv %*% psi_g) /
 						(N * T)
 				)
 			}
 		}
 	}
 
-	stopifnot(length(c_names) == R)
-	stopifnot(length(cohort_tes) == R)
+	stopifnot(length(c_names) == G)
+	stopifnot(length(cohort_tes) == G)
 
 	if (all(!is.na(gram_inv))) {
-		stopifnot(length(cohort_te_ses) == R)
+		stopifnot(length(cohort_te_ses) == G)
 		cohort_te_df <- data.frame(
 			c_names,
 			cohort_tes,
@@ -170,21 +163,22 @@ library(fetwfe)
 		cohort_te_df <- data.frame(
 			c_names,
 			cohort_tes,
-			rep(NA, R),
-			rep(NA, R),
-			rep(NA, R),
-			rep(NA_real_, R)
+			rep(NA, G),
+			rep(NA, G),
+			rep(NA, G),
+			rep(NA_real_, G)
 		)
 	}
 
 	colnames(cohort_te_df) <- c(
-		"Cohort",
-		"Estimated TE",
-		"SE",
-		"ConfIntLow",
-		"ConfIntHigh",
-		"P_value"
+		"cohort",
+		"estimate",
+		"se",
+		"ci_low",
+		"ci_high",
+		"p_value"
 	)
+	class(cohort_te_df) <- c("catt_df", "data.frame")
 
 	stopifnot(length(tes) == nrow(psi_mat))
 
@@ -212,7 +206,7 @@ test_that("unified getCohortATTsFinal(fused=FALSE, include_selected=FALSE) match
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		p = fx$p
@@ -229,7 +223,7 @@ test_that("unified getCohortATTsFinal(fused=FALSE, include_selected=FALSE) match
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = FALSE,
@@ -237,14 +231,22 @@ test_that("unified getCohortATTsFinal(fused=FALSE, include_selected=FALSE) match
 		include_selected = FALSE
 	)
 
-	# Every observable slot; the numeric ones are compared at the default
-	# tolerance (#541). d_inv_treat_sel is absent in both (legacy OLS never
-	# produces it; unified function omits it under fused = FALSE).
-	expect_equal(actual$cohort_te_df, expected$cohort_te_df)
-	expect_equal(actual$cohort_tes, expected$cohort_tes)
-	expect_equal(actual$cohort_te_ses, expected$cohort_te_ses)
-	expect_equal(actual$psi_mat, expected$psi_mat)
-	expect_equal(actual$gram_inv, expected$gram_inv)
+	# d_inv_treat_sel is absent in both (legacy OLS never produces it; unified
+	# function omits it under fused = FALSE).
+	expect_equal(actual$cohort_te_df, expected$cohort_te_df, tolerance = 1e-10)
+	expect_equal(
+		log(actual$cohort_te_df$p_value),
+		log(expected$cohort_te_df$p_value),
+		tolerance = 1e-10
+	)
+	expect_equal(actual$cohort_tes, expected$cohort_tes, tolerance = 0)
+	expect_equal(
+		actual$cohort_te_ses,
+		expected$cohort_te_ses,
+		tolerance = 1e-10
+	)
+	expect_equal(actual$psi_mat, expected$psi_mat, tolerance = 0)
+	expect_equal(actual$gram_inv, expected$gram_inv, tolerance = 1e-10)
 	expect_equal(actual$calc_ses, expected$calc_ses)
 	expect_null(actual$sandwich_full)
 	expect_null(expected$sandwich_full)
@@ -264,7 +266,7 @@ test_that("unified getCohortATTsFinal(fused=FALSE, include_selected=FALSE) match
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		p = fx$p,
@@ -282,7 +284,7 @@ test_that("unified getCohortATTsFinal(fused=FALSE, include_selected=FALSE) match
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = FALSE,
@@ -292,10 +294,22 @@ test_that("unified getCohortATTsFinal(fused=FALSE, include_selected=FALSE) match
 		y_final = fx$y_final
 	)
 
-	# The numeric slots are compared at the default tolerance (#541).
-	expect_equal(actual$cohort_te_df, expected$cohort_te_df)
-	expect_equal(actual$cohort_te_ses, expected$cohort_te_ses)
-	expect_equal(actual$sandwich_full, expected$sandwich_full)
+	expect_equal(actual$cohort_te_df, expected$cohort_te_df, tolerance = 1e-10)
+	expect_equal(
+		log(actual$cohort_te_df$p_value),
+		log(expected$cohort_te_df$p_value),
+		tolerance = 1e-10
+	)
+	expect_equal(
+		actual$cohort_te_ses,
+		expected$cohort_te_ses,
+		tolerance = 1e-10
+	)
+	expect_equal(
+		actual$sandwich_full,
+		expected$sandwich_full,
+		tolerance = 1e-10
+	)
 	expect_equal(actual$treat_block_mask, expected$treat_block_mask)
 })
 
@@ -316,7 +330,7 @@ test_that("getCohortATTsFinal(fused=TRUE, include_selected=TRUE) attaches a `sel
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = TRUE,
@@ -333,7 +347,7 @@ test_that("getCohortATTsFinal(fused=TRUE, include_selected=TRUE) attaches a `sel
 	expect_true(is.matrix(out$d_inv_treat_sel))
 	# psi_mat dimensions track sel_treat_inds_shifted, not num_treats.
 	expect_equal(nrow(out$psi_mat), fx$num_treats)
-	expect_equal(ncol(out$psi_mat), fx$R)
+	expect_equal(ncol(out$psi_mat), fx$G)
 })
 
 test_that("getCohortATTsFinal(fused=FALSE, include_selected=TRUE) attaches a `selected` column (BETWFE) but no d_inv_treat_sel", {
@@ -348,7 +362,7 @@ test_that("getCohortATTsFinal(fused=FALSE, include_selected=TRUE) attaches a `se
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = FALSE,
@@ -384,7 +398,7 @@ test_that("getCohortATTsFinal(fused=TRUE, include_selected=FALSE) omits the `sel
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = TRUE,
@@ -424,7 +438,7 @@ test_that("getCohortATTsFinal psi_mat row count tracks the calling convention (O
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = FALSE,
@@ -432,7 +446,7 @@ test_that("getCohortATTsFinal psi_mat row count tracks the calling convention (O
 		include_selected = FALSE
 	)
 	expect_equal(nrow(out_ols$psi_mat), fx$num_treats)
-	expect_equal(ncol(out_ols$psi_mat), fx$R)
+	expect_equal(ncol(out_ols$psi_mat), fx$G)
 
 	# --- Bridge convention: strict-subset sel_treat_inds_shifted.
 	# getGramInv() enforces sum(sel_feat_inds %in% treat_inds) ==
@@ -455,7 +469,7 @@ test_that("getCohortATTsFinal psi_mat row count tracks the calling convention (O
 		c_names = fx$c_names,
 		tes = fx$tes,
 		sig_eps_sq = fx$sig_eps_sq,
-		R = fx$R,
+		G = fx$G,
 		N = fx$N,
 		T = fx$T,
 		fused = TRUE,
@@ -466,5 +480,5 @@ test_that("getCohortATTsFinal psi_mat row count tracks the calling convention (O
 	# strictly below num_treats -- the contract a convention swap would break.
 	expect_equal(nrow(out_bridge$psi_mat), length(sel_subset))
 	expect_lt(nrow(out_bridge$psi_mat), fx$num_treats)
-	expect_equal(ncol(out_bridge$psi_mat), fx$R)
+	expect_equal(ncol(out_bridge$psi_mat), fx$G)
 })

@@ -26,6 +26,7 @@ print.fetwfe <- function(
 	max_cohorts = getOption("fetwfe.max_cohorts", 10),
 	order_by = c("cohort", "estimate", "abs_estimate", "pvalue", "none"),
 	show_internal = FALSE,
+	max_event_times = getOption("fetwfe.max_event_times", 10),
 	...
 ) {
 	.print_estimator_output(
@@ -39,6 +40,7 @@ print.fetwfe <- function(
 		max_cohorts = max_cohorts,
 		order_by = match.arg(order_by),
 		show_internal = show_internal,
+		max_event_times = max_event_times,
 		...
 	)
 }
@@ -95,12 +97,17 @@ print.summary.fetwfe <- function(x, ...) {
 	"lambda.min_model_size",
 	"lambda_star",
 	"lambda_star_model_size",
+	"lambda_selection",
+	"cv_folds",
+	"cv_seed",
 	"N",
 	"T",
+	"G",
 	"R",
 	"d",
 	"p",
 	"alpha",
+	"calc_ses",
 	"indep_counts_used",
 	"se_type",
 	"y_mean",
@@ -109,6 +116,16 @@ print.summary.fetwfe <- function(x, ...) {
 	"unit_var",
 	"treatment",
 	"covs",
+	"ci_type",
+	# #460: whether the fit-time cohort-family simultaneous band was actually
+	# applied to `catt_df`. Mirrors its position in the out-list literal
+	# (`R/utility.R`), immediately after `ci_type`.
+	"catt_band_applied",
+	"fusion_structure",
+	# #236: the user-supplied forward fusion matrix D_N (NULL when not
+	# supplied). Always present on freshly built fits (kept inside the
+	# `out <- list(...)` literal so the name survives a NULL value).
+	"fusion_matrix",
 	"internal"
 )
 
@@ -118,7 +135,12 @@ print.summary.fetwfe <- function(x, ...) {
 	"X_final",
 	"y_final",
 	"theta_hat",
-	"calc_ses"
+	"calc_ses",
+	"variance_components",
+	"first_year",
+	# #236: the inverted custom fusion block solve(fusion_matrix) (NULL when
+	# not supplied). Consumed by eventStudy() / simultaneousCIs().
+	"d_inv_treat"
 )
 
 #' @title Validate a `fetwfe`-classed object's contracts
@@ -146,6 +168,7 @@ print.summary.fetwfe <- function(x, ...) {
 	.check_selection_consistency(x, cls)
 	.check_p_value_na(x, cls)
 	.check_catt_df_shape(x, cls)
+	.check_ci_band_width(x, cls)
 	.check_cohort_probs(x, cls)
 	.check_lambda_monotonicity(x, cls)
 	# C6 dimensions (internal-nested for fetwfe)
@@ -163,6 +186,24 @@ print.summary.fetwfe <- function(x, ...) {
 		nrow(x$internal$X_ints) == x$N * x$T,
 		"C6 nrow(internal$X_ints) == N * T",
 		cls
+	)
+	# C11 calc_ses parity: FETWFE mirrors `calc_ses` at the top level (#180) in
+	# addition to the canonical `$internal$calc_ses`. Lock the two together so a
+	# future refactor cannot drift them apart (the #180 post-implementation
+	# sentinel's future-divergence NOTE; #187). Production sets both from the
+	# same `res$calc_ses` (R/fetwfe.R), so this only ever fires on a malformed
+	# hand-built object.
+	.assert_contract(
+		identical(x$calc_ses, x$internal$calc_ses),
+		"C11 calc_ses == internal$calc_ses",
+		cls,
+		detail = paste0(
+			"top-level calc_ses = ",
+			format(x$calc_ses),
+			"; internal$calc_ses = ",
+			format(x$internal$calc_ses),
+			"."
+		)
 	)
 	invisible(x)
 }

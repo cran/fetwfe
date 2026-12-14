@@ -1,14 +1,13 @@
 ---
-title: "Standard errors in fetwfe: Assumption F1 and the experimental cluster-robust option"
+title: "Standard errors in fetwfe: the variance decomposition and se_type"
 author: "Gregory Faletto"
 date: "`r Sys.Date()`"
 output:
   rmarkdown::html_vignette:
     toc: true
     math_method: "mathml"
-    output_file: "FETWFE_Inference_Vignette.html"
 vignette: >
-  %\VignetteIndexEntry{Standard errors in fetwfe: Assumption F1 and the experimental cluster-robust option}
+  %\VignetteIndexEntry{Standard errors in fetwfe: the variance decomposition and se_type}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
@@ -24,64 +23,164 @@ knitr::opts_chunk$set(
 library(fetwfe)
 ```
 
-This vignette documents how `fetwfe()`, `betwfe()`, `etwfe()`, and `twfeCovs()` compute their standard errors, what assumptions those standard errors rely on, and how to opt into an *experimental* unit-clustered alternative when the default assumptions look restrictive. The four estimators share the same inferential machinery, so the discussion applies to all of them; we use `fetwfe()` in the running example.
+This vignette explains how `fetwfe()`, `betwfe()`, `etwfe()`, and `twfeCovs()` compute their standard errors and how the bridge penalty `lambda` is chosen. All four estimators share the same inferential machinery. We'll use `fetwfe()` for the running example.
 
-# 1. What `att_se` and `catt_ses` are under Assumption F1
+For family-wise **simultaneous confidence bands** (`simultaneousCIs()`) and the zero-effect test based on selection consistency, see the companion vignette `vignette("simultaneous_cis_vignette", package = "fetwfe")`.
 
-By default, the package's standard errors --- the `att_se` slot on the returned object and the entries of `catt_ses` --- are computed under paper Assumption F1 (Faletto 2025, [arXiv:2312.05985](https://arxiv.org/abs/2312.05985)). In words, F1 says:
+# Tight Gaussian confidence intervals
 
-* **Mean zero idiosyncratic shocks.** Conditional on the unit random effect $c_i$, the cohort assignment $W_i$, and the covariates $X_i$, each observation-level error $u_{it}$ has mean zero.
-* **Compound-symmetric covariance.** $\mathrm{Var}(u_{i\cdot} \mid c_i, W_i, X_i) = \sigma_\varepsilon^2 I_T$. That is, the package allows for a unit-level random effect $c_i$ (estimated as `sig_eps_c_sq`) but assumes **no within-unit serial correlation beyond that random effect**, and the idiosyncratic variance $\sigma_\varepsilon^2$ (estimated as `sig_eps_sq`) is the same across units.
-* **Independent units.** The $N$ units are i.i.d. draws.
-
-Under F1, the regression-coefficient covariance contribution to the ATT standard error is
+By default, the overall ATT standard error in `att_se` uses the tight Gaussian variance, building on the asymptotic normality results of Faletto (2025, [arXiv:2312.05985](https://arxiv.org/abs/2312.05985)). Under the $\sqrt{NT}$-scaling used in Faletto (2025), we can write the combined ATT variance as the sum of two pieces,
 
 $$
-\mathrm{Var}_1(\widehat{\tau}_{\text{ATT}})
+V_1 \;=\; \sigma_\varepsilon^2 \, \boldsymbol{\alpha}^\top \boldsymbol{\Sigma}^{-1} \boldsymbol{\alpha},
+\qquad
+V_2 \;=\; v_\psi(\boldsymbol{\beta}_0, \mathcal{S}).
+$$
+
+Here $V_1$ is the regression coefficient variance contribution from Kock (2013), and $V_2$ is the propensity score variance contribution. When cohort probabilities are estimated from the same sample using sample proportions (or another outcome-free influence-function propensity score estimator), the regression and propensity-score noise terms are asymptotically orthogonal, so the same-data confidence interval is asymptotically Gaussian with variance $V_1 + V_2$—matching the independent-data variance in Theorem 6.4(b) of Faletto (2025).
+
+Not everything the package relies on is in the arXiv version of the paper yet. In arXiv v4 of Faletto (2025), Theorem 6.4(b) shows that the variance is exactly $V_1 + V_2$ when the cohort weights come from an independent sample. When the weights are estimated on the same data, Theorems 6.4(c) and C.1(h) give the conservative bound below. Three results the package relies on come from a revision of the paper. Since that revision is in preparation, the package's documentation states them without theorem numbers:
+
+* $V_1 + V_2$ is also exact for weights estimated on the same data by an outcome-free estimator. That's why it's the default.
+* The theory and simulations behind the high-dimensional ($p \geq NT$) debiased interval and bootstrap bands.
+* The bounds $\sigma_{\max} \le \sqrt{6}$ and $\sigma_{\min} \geq 1 / (T \sqrt{2T})$ for the event-study fusion penalty.
+
+One scaling detail is worth flagging up front. In Faletto (2025), the variance estimator $\hat{v}_N$ (which converges in probability to $V_1 + V_2$) is scaled by $NT$, matching the $\sqrt{NT}$-scaled asymptotic distribution. On the fitted object, the package stores unit-scaled counterparts under `result$internal$variance_components`: `V_1` and `V_2` correspond to $V_1 / T$ and $V_2 / T$, with `V_1 = N * att_var_1` and `V_2 = N * att_var_2`, and their sum is the unit-scaled variance estimator $\tilde{v}_N := \hat{v}_N / T$. That gives `(V_1 + V_2) / N = att_var_1 + att_var_2 = att_se^2`. Concretely, the package returns
+
+$$
+\widehat{\text{SE}}(\hat{\tau}_{\text{ATT}})
+\;=\;
+\sqrt{\widehat{\text{Var}}_1 + \widehat{\text{Var}}_2}
+\;=\;
+\sqrt{\tilde{v}_N \,/\, N}
+\;=\;
+\sqrt{\hat{v}_N \,/\, (NT)},
+$$
+
+and the Wald confidence interval from Section 6.3 of Faletto (2025) is
+
+$$
+\text{CI}_N(\hat{v}_N;\,\alpha)
+\;=\;
+\left[\,
+\hat{T}_N \;\pm\; z_{1 - \alpha/2}\,\sqrt{\hat{v}_N \,/\, (NT)}
+\,\right]
+\;=\;
+\left[\,
+\hat{T}_N \;\pm\; z_{1 - \alpha/2}\,\sqrt{\tilde{v}_N \,/\, N}
+\,\right].
+$$
+
+The per-cohort standard errors in `catt_ses` use only the first variance piece, described in the regression coefficient variance section below, and the `catt_df` intervals are built from them. Under the default `ci_type = "simultaneous"`, those bounds come from the cohort-family simultaneous band instead of `estimate ± z * se`.
+
+## Which propensity score estimators satisfy the orthogonality condition?
+
+Asymptotic orthogonality between the regression and propensity-score variance terms holds whenever the cohort weight estimator $\widehat{\boldsymbol{\psi}}_N$ has an i.i.d. unit-level influence-function representation depending only on $(W_i, \boldsymbol{X}_i)$ (and not on outcome residuals). That covers every standard parametric or semi-parametric propensity score estimator:
+
+* **Cohort sample proportions** $\widehat{\pi}_g = N_g / N$—the package's default propensity score estimator. Out of the box, the tight Gaussian CI is asymptotically exact.
+* **Multinomial-logit MLE** for $P(W = g \mid \boldsymbol{X})$.
+* **Any GLM** fit by maximum likelihood on $W \mid \boldsymbol{X}$.
+* **Kernel or series regression** of $\mathbf{1}\{W = g\}$ on $\boldsymbol{X}$.
+
+The condition fails for **Robins-Rotnitzky-style augmented doubly-robust estimators**, which inject outcome residuals into the propensity weights. The package doesn't ship an estimator of that kind and doesn't yet accept user-supplied propensity weights.
+
+## The conservative fallback (`se_type = "conservative"`)
+
+You can pass `se_type = "conservative"` to switch `att_se` to the Cauchy-Schwarz upper bound, which arXiv v4 of Faletto (2025) proves for cohort weights estimated on the same data (Theorems 6.4(c) and C.1(h)):
+
+$$
+\widehat{\text{SE}}(\hat{\tau}_{\text{ATT}})
+\;=\;
+\sqrt{\widehat{\text{Var}}_1 + \widehat{\text{Var}}_2 + 2\sqrt{\widehat{\text{Var}}_1\,\widehat{\text{Var}}_2}}.
+$$
+
+Because `"default"` is exact for outcome-free estimators (see the note above), `"conservative"` is only needed when a cohort weight estimator uses outcome residuals and may correlate with regression noise, or if you want to compare against the conservative Cauchy-Schwarz bound directly (see `?fetwfe`).
+
+# The two variance components
+
+Both pieces of the combined ATT variance are estimated during fitting and stored under `result$internal$variance_components`.
+
+## Regression coefficient variance ($V_1$)
+
+The regression coefficient piece is
+
+$$
+\widehat{\text{Var}}_1
 \;=\;
 \frac{\sigma_\varepsilon^2}{NT}\;\psi_{\text{att}}^\top \widehat G^{-1} \psi_{\text{att}},
 $$
 
-where $\widehat G^{-1}$ is the Gram inverse on the bridge-selected support and $\psi_{\text{att}}$ encodes the cohort-weighted ATT contrast. The cohort-specific SEs (`catt_ses`) have the same form with a cohort selector $\psi_r$ in place of $\psi_{\text{att}}$.
+where $\widehat G = \frac{1}{NT} X_{\widehat{S}}^\top X_{\widehat{S}}$ is the scaled Gram matrix of the centered design $X_{\widehat{S}}$ (defined in the cluster-robust section below) on the selected support $\widehat{S}$, and $\psi_{\text{att}}$ encodes the cohort-weighted ATT contrast. The per-cohort standard errors in `catt_ses` have the same form, with a cohort selector $\psi_g$ in place of $\psi_{\text{att}}$.
 
-The overall ATT carries a second variance term, $\mathrm{Var}_2$, that comes from estimating the cohort-membership probabilities $\widehat\pi_r$. This term scales like $1/N$ and is unrelated to the regression residuals.
+The package stores $\widehat{\text{Var}}_1$ as `result$internal$variance_components$att_var_1`, and its unit-scaled package counterpart as `result$internal$variance_components$V_1`, where `V_1 = N * att_var_1`.
 
-* If you pass `indep_counts`, the package treats the cohort-membership counts as coming from an independent split, so the two variance terms simply add: $\mathrm{Var}_1 + \mathrm{Var}_2$ is asymptotically exact.
-* If `indep_counts` is omitted (the common case), the package returns the conservative Cauchy-Schwarz bound $\mathrm{Var}_1 + \mathrm{Var}_2 + 2\sqrt{\mathrm{Var}_1\,\mathrm{Var}_2}$, which is valid under any covariance between the two pieces.
+## Propensity score variance ($V_2$)
 
-Either way, the standard error printed and stored on the object is the square root of this combined variance.
+The propensity score piece captures the variability from estimating the cohort membership probabilities $\widehat{\pi}_g$. It scales like $1/N$ and doesn't depend on the regression residuals. The package stores $\widehat{\text{Var}}_2$ as `result$internal$variance_components$att_var_2`, and its unit-scaled package counterpart as `result$internal$variance_components$V_2`, with `V_2 = N * att_var_2`.
 
-# 2. When Assumption F1 may be restrictive in applied DiD
+## Combined variance: `tilde_v_N` and the paper's catalog
 
-Assumption F1 is the workhorse setting in the paper and it is well-suited to the asymptotic theory underpinning Theorems 6.1--6.3. In applied DiD work, however, it is not unusual to suspect one or more of the following violations:
+The unit-scaled total variance $\tilde{v}_N = N \cdot \widehat{\text{Var}}(\hat{T}_N)$ is stored as `result$internal$variance_components$tilde_v_N`. Using the unit-scaled package slots `V_1` and `V_2`, `tilde_v_N` equals `V_1 + V_2` under `se_type = "default"` and `se_type = "cluster"`, and equals `V_1 + V_2 + 2 * sqrt(V_1 * V_2)` under `se_type = "conservative"` (without `indep_counts`; see below). The $NT$-scaled paper quantity `hat_v_N = T * tilde_v_N` is stored alongside it.
 
-## 2.1 Within-unit serial correlation beyond the random effect
+Faletto (2025) catalogs six variance estimators. The package exposes the four that apply to the ATT (the other two apply to the conditional ATT, $\text{CATT}(x)$):
 
-The unit random effect $c_i$ in F1 absorbs a single, time-constant deviation per unit. It does *not* model serial correlation in the idiosyncratic shocks: under F1, $u_{it}$ and $u_{i,t-1}$ are uncorrelated once $c_i$ is conditioned on. In practice, panel outcomes often exhibit residual time-series structure (mean reversion, lagged shocks, sticky deviations) that the random effect alone cannot explain. Bertrand, Duflo, and Mullainathan (2004) is the classic warning that ignoring within-unit serial correlation can drastically understate DiD standard errors.
+| Slot                          | Faletto (2025) location       | Meaning                                     |
+|-------------------------------|-------------------------------|---------------------------------------------|
+| `tilde_v_N_C`                 | Appendix E.2                  | Fixed-$\pi$ exact (no propensity score noise) |
+| `tilde_v_N_C_pi_hat`          | Appendix E.2                  | Random-$\pi$ tight Gaussian (exact; see the note above) |
+| `tilde_v_N_C_pi_hat_cons`     | Appendix E.2                  | Random-$\pi$ conservative (Cauchy-Schwarz)  |
+| `tilde_v_N_cons`              | Appendix C, Theorem C.1(h)    | Subgaussian conservative bound              |
 
-## 2.2 Heteroskedasticity across units
+By default, `att_se` comes from `tilde_v_N_C_pi_hat` via `sqrt(tilde_v_N_C_pi_hat / N)`. Setting `se_type = "conservative"` switches `att_se` to `tilde_v_N_C_pi_hat_cons`. When you pass `indep_counts` for the two-sample regime, the exact two-sample formula `tilde_v_N_C_pi_hat` applies under every `se_type`. So `"conservative"` returns the same `att_se` as `"default"`, while `"cluster"` still swaps in the cluster-robust sandwich for $\widehat{\text{Var}}_1$ (see the cluster-robust section below).
 
-F1 imposes a single $\sigma_\varepsilon^2$ across all units. If the residual variance differs across, say, large vs. small states, or volatile vs. stable industries, the model-based variance can be off in either direction relative to a heteroskedasticity-robust alternative.
+## A running example
 
-## 2.3 Higher-level clustering
+We'll use the following small simulated panel and its default fit for the cluster-robust comparison below.
 
-F1 treats units as i.i.d. If observations within a state-year, industry-year, or other higher-level grouping share unobserved shocks across multiple sampled units, the variance estimated under F1 will understate the true sampling variability. The package's current data model does not target this case directly: the natural opt-in cluster level (which is the level the experimental option below uses) is the unit itself.
+```{r running-example}
+set.seed(2026)
+sim_coefs <- genCoefs(G = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
+# sim_coefs was built without a seed, so draw from the ambient generator
+# (seeded just above); seed = NA selects the ambient generator silently.
+sim_data <- simulateData(
+  sim_coefs,
+  N = 120,
+  sig_eps_sq = 1,
+  sig_eps_c_sq = 0.5,
+  seed = NA
+)
 
-In all three cases, a textbook fix is to replace the model-based variance with a sandwich estimator that does not rely on the compound-symmetric covariance structure.
+res_default <- fetwfe(
+  pdata = sim_data$pdata,
+  time_var = sim_data$time_var,
+  unit_var = sim_data$unit_var,
+  treatment = sim_data$treatment,
+  covs = sim_data$covs,
+  response = sim_data$response,
+  sig_eps_sq = sim_data$sig_eps_sq,
+  sig_eps_c_sq = sim_data$sig_eps_c_sq
+)
+```
 
-# 3. Experimental: cluster-robust standard errors via `se_type = "cluster"`
+# Experimental cluster-robust standard errors (`se_type = "cluster"`)
 
-Starting in version 1.6.0, all four estimators (`fetwfe()`, `betwfe()`, `etwfe()`, `twfeCovs()`) and their `*WithSimulatedData()` wrappers accept an experimental `se_type` argument:
+The default standard errors rely on the model-based error structure of Assumption F1 (homoskedastic idiosyncratic noise and a unit random effect) and the i.i.d.-units condition of Assumption F2 in Faletto (2025). In applied DiD work, you might reasonably worry that those assumptions don't hold:
+
+* **Within-unit serial correlation beyond the random effect.** The unit random effect $c_i$ absorbs only a single time-constant shift per unit and doesn't model serial correlation in the idiosyncratic shocks. Bertrand, Duflo, and Mullainathan (2004) showed that ignoring within-unit serial correlation can severely understate DiD standard errors.
+* **Heteroskedasticity across units.** Assumption F1 imposes a single $\sigma_\varepsilon^2$ across all units.
+* **Higher-level clustering.** Assumption F2 treats units as i.i.d. If observations within a state-year or industry-year share unobserved shocks, a unit-level variance can be too small.
+
+All four estimators accept an experimental `se_type = "cluster"` option:
 
 ```{r, eval = FALSE}
 fetwfe(..., se_type = "cluster")
 ```
 
-Setting `se_type = "cluster"` swaps the model-based regression-coefficient variance $\mathrm{Var}_1$ for a **unit-clustered Liang-Zeger CR1 sandwich** computed on the bridge-selected support. The default (`se_type = "default"`) is unchanged.
+Setting `se_type = "cluster"` replaces the model-based regression coefficient variance $\widehat{\text{Var}}_1$ (`att_var_1`, unit-scaled `V_1`) with a **unit-clustered Liang-Zeger CR1 sandwich** on the support defined below. The propensity score variance $\widehat{\text{Var}}_2$ (`att_var_2`, unit-scaled `V_2`) and the additive combination $V_1 + V_2$ don't change—only the regression coefficient piece switches.
 
-## 3.1 The formula
+## The CR1 sandwich formula
 
-Let $\widehat{S}$ be the support selected by the bridge regression, $X_{\widehat{S}}$ the corresponding design matrix in the coordinate system the regression was solved in (GLS-transformed for ETWFE/twfeCovs, fusion-then-GLS-transformed for FETWFE/BETWFE), and $\widehat\varepsilon$ the residuals from OLS on that selected support. The cluster-robust variance is
+Let $\widehat{S}$ be the bridge-selected support for `fetwfe()` and `betwfe()`, and the full design for `etwfe()` and `twfeCovs()`, which use no bridge penalty. Let $X_{\widehat{S}}$ be the corresponding design matrix in the coordinate system where the regression is solved (GLS-transformed for `etwfe()`, `twfeCovs()`, and `betwfe()`, and fusion-then-GLS-transformed for `fetwfe()`), with its columns centered to absorb the intercept. Let $\widehat\varepsilon$ be the residuals from OLS on $\widehat{S}$. The cluster-robust variance matrix is
 
 $$
 V_{\text{CR}}
@@ -92,35 +191,35 @@ V_{\text{CR}}
 (X_{\widehat{S}}^\top X_{\widehat{S}})^{-1},
 $$
 
-with units $i = 1, \dots, N$ as clusters and an $N/(N-1)$ small-sample adjustment (matching `sandwich::vcovCL(cadjust = TRUE, type = "HC0")`). The CATT SE for cohort $r$ is $\sqrt{\psi_r^\top V_{\text{CR}} \psi_r}$ (using a zero-padded $\psi_r$ on the full selected support); the ATT regression-coefficient variance is $\psi_{\text{att}}^\top V_{\text{CR}} \psi_{\text{att}}$, replacing $\mathrm{Var}_1$ above. The second variance term $\mathrm{Var}_2$ (from estimating cohort probabilities) is unchanged because it depends on empirical cohort proportions, not regression residuals; the conservative-vs-asymptotically-exact combination logic also carries through unchanged.
+with units $i = 1, \dots, N$ as clusters and an $N/(N-1)$ small-sample adjustment. Centering the columns of $X_{\widehat{S}}$ absorbs the intercept so this sandwich matches `sandwich::vcovCL(cadjust = TRUE, type = "HC0")`.
 
-For FETWFE and BETWFE, `se_type = "cluster"` is only meaningful when `q < 1` (the bridge oracle property is required); for `q >= 1` the cluster path returns `NA` just like the default. ETWFE and `twfeCovs` have no `q` argument, so the cluster path always runs when the Gram matrix is invertible.
+The CATT standard error for cohort $g$ is $\sqrt{\psi_g^\top V_{\text{CR}} \psi_g}$, with $\psi_g$ zero-padded to all of $\widehat{S}$. The ATT regression coefficient variance is $\psi_{\text{att}}^\top V_{\text{CR}} \psi_{\text{att}}$, replacing $\widehat{\text{Var}}_1$ (`att_var_1`, with `V_1 = N * att_var_1`). Because the propensity score piece $\widehat{\text{Var}}_2$ depends only on empirical cohort proportions and doesn't involve regression residuals, it doesn't change.
 
-## 3.2 Why we call this experimental
+For `fetwfe()` and `betwfe()`, `se_type = "cluster"` requires `q < 1`, since the formula relies on the bridge oracle property. When `q = 1` (the lasso), the cluster path returns `NA` just like the default. Because `etwfe()` and `twfeCovs()` have no `q` argument, their cluster path always runs whenever the Gram matrix is invertible.
 
-The CR1 sandwich is a textbook estimator and the package's implementation matches `sandwich::vcovCL()` to numerical precision on a clean panel without selection. What is *not* yet covered by the paper's theory is:
+## Why this option is experimental
 
-* Verification that the bridge oracle property of Theorem 6.2 still holds under the relaxed covariance structure that motivates cluster-robust SEs in the first place.
-* Sandwich consistency *after model selection*, i.e., that the CR1 sandwich evaluated at the bridge-selected support is a consistent estimator of the true asymptotic variance.
+The CR1 sandwich is a standard textbook estimator, and the package's implementation matches `sandwich::vcovCL()` to numerical precision on a clean panel without variable selection. Two theoretical pieces aren't yet proved in Faletto (2025):
 
-These extensions are mechanically routine but conceptually non-trivial, and they are explicitly outside the package's current scope. Until they land, `se_type = "cluster"` is exposed as an opt-in, clearly-labelled experimental feature.
+* That the bridge oracle property of Theorem 6.3 still holds under the relaxed covariance structure that motivates cluster-robust standard errors.
+* That the CR1 sandwich evaluated on the bridge-selected support is consistent for the true asymptotic variance after model selection.
 
-**Recommendation.** Until the theory lands, treat `se_type = "cluster"` as a sensitivity check: report both `se_type = "default"` and `se_type = "cluster"` in applied work, comment on the gap, and lean on the default for headline numbers.
+Both extensions are outside the paper's current scope. That's why `se_type = "cluster"` is an opt-in experimental feature. Until the theory is in place, treat `se_type = "cluster"` as a sensitivity check—report both `se_type = "default"` and `se_type = "cluster"`, note any gap between them, and use the default for your main results.
 
-## 3.3 Worked example
+## Worked cluster comparison
 
 ```{r}
-set.seed(2026)
-sim_coefs <- genCoefs(R = 3, T = 6, d = 2, density = 0.5, eff_size = 2)
-sim_data  <- simulateData(
-  sim_coefs,
-  N = 120,
-  sig_eps_sq = 1,
-  sig_eps_c_sq = 0.5
+res_cluster <- fetwfe(
+  pdata = sim_data$pdata,
+  time_var = sim_data$time_var,
+  unit_var = sim_data$unit_var,
+  treatment = sim_data$treatment,
+  covs = sim_data$covs,
+  response = sim_data$response,
+  sig_eps_sq = sim_data$sig_eps_sq,
+  sig_eps_c_sq = sim_data$sig_eps_c_sq,
+  se_type = "cluster"
 )
-
-res_default <- fetwfeWithSimulatedData(sim_data)
-res_cluster <- fetwfeWithSimulatedData(sim_data, se_type = "cluster")
 
 c(
   default = res_default$att_se,
@@ -128,20 +227,41 @@ c(
 )
 ```
 
-On this F1-conforming simulated panel the two SEs are similar by construction: the data-generating process satisfies F1, so the model-based SE is already valid and the cluster-robust SE estimates the same underlying variance. Under a deliberately serially-correlated DGP (or under heteroskedasticity, or higher-level clustering) the cluster-robust SE will typically be larger.
+```{r, include = FALSE}
+# Same fit as res_default apart from se_type.
+stopifnot(isTRUE(all.equal(res_default$att_hat, res_cluster$att_hat)))
+```
 
-The `print()` and `summary()` methods label the SE so it is clear which one was used:
+On this simulated panel, the two standard errors are close by construction. Because the data-generating process satisfies Assumptions F1 and F2, the model-based SE is already valid and the cluster-robust SE estimates the same underlying variance. Under a serially correlated DGP, heteroskedasticity, or higher-level clustering, the cluster-robust SE will typically be larger.
+
+The `print()` and `summary()` methods label the standard error so you can tell which option produced it:
 
 ```{r}
 print(res_cluster)
 ```
 
-The CATT SEs and confidence intervals in `catt_df` are recomputed from the same cluster-robust sandwich; the CATT p-values follow accordingly.
+The CATT standard errors and confidence intervals in `catt_df` come from the same cluster-robust sandwich, and the CATT p-values update along with them.
+
+# Choosing the bridge penalty parameter `lambda`
+
+By default, `fetwfe()` and `betwfe()` choose the bridge penalty `lambda` using 10-fold cross-validation via `grpreg::cv.grpreg`. You can also opt into BIC selection over the same `grpreg` grid by passing `lambda_selection = "bic"`.
+
+In moderate dimensions, `fetwfe()` with BIC tracks CV closely, though CV still achieves higher CI coverage for `betwfe()`. On the `bacondecomp::divorce` dataset, `fetwfe()` with BIC selects 1 feature where CV selects 36, and `betwfe()` selects 7 versus 16. So `"cv"` is the default and recommended choice.
+
+Both selection paths populate `lambda_star` and `lambda_star_model_size` the same way, and only the selection criterion differs. The CV path also records `lambda_selection`, `cv_folds`, and `cv_seed` on the returned object. By default, `cv_seed` is `as.integer(N * T)`, which makes repeated calls on the same dataset reproducible without you having to pass a seed.
+
+To control the CV fold assignment directly, pass `cv_folds` and `cv_seed`:
+
+```r
+fit_cv <- fetwfe(..., cv_folds = 20L, cv_seed = 42L)
+```
 
 # References
 
 Bertrand, M., Duflo, E., & Mullainathan, S. (2004). "How much should we trust differences-in-differences estimates?" *Quarterly Journal of Economics* 119(1), 249--275.
 
 Faletto, G. (2025). "Fused Extended Two-Way Fixed Effects for Difference-in-Differences with Staggered Adoptions." *arXiv preprint* [arXiv:2312.05985](https://arxiv.org/abs/2312.05985).
+
+Kock, A. B. (2013). "Oracle Efficient Variable Selection in Random and Fixed Effects Panel Data Models." *Econometric Theory* 29(1), 115--152.
 
 Liang, K.-Y., & Zeger, S. L. (1986). "Longitudinal data analysis using generalized linear models." *Biometrika* 73(1), 13--22.

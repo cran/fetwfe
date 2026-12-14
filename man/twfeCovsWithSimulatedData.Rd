@@ -10,7 +10,8 @@ twfeCovsWithSimulatedData(
   alpha = 0.05,
   add_ridge = FALSE,
   allow_no_never_treated = TRUE,
-  se_type = "default"
+  se_type = "default",
+  ci_type = c("simultaneous", "pointwise")
 )
 }
 \arguments{
@@ -36,84 +37,156 @@ in the retained sub-panel --- with a warning naming the dropped periods. If
 behavior prior to version 1.5.6). The argument has no effect when the input
 already contains never-treated units. Default is \code{TRUE}.}
 
-\item{se_type}{Character; one of \code{"default"} (the package's
-Assumption-F1-based standard error from the paper) or \code{"cluster"}
-(an \emph{experimental} unit-clustered Liang-Zeger sandwich SE on the
-OLS-selected support; see the companion vignette \code{inference_vignette}
-for the formula, the assumptions, and the theory-pending caveat).
-Default is \code{"default"}.}
+\item{se_type}{Character; one of \code{"default"}, \code{"conservative"}, or
+\code{"cluster"}, as in \code{\link[=twfeCovs]{twfeCovs()}}; see its \code{se_type} entry. This wrapper
+passes the simulator's independent cohort counts
+(\code{simulated_obj$indep_counts}) to \code{twfeCovs()}, so \code{"conservative"} gives
+the same \code{att_se} as \code{"default"}. Default is \code{"default"}.}
+
+\item{ci_type}{Character; one of \code{"simultaneous"} (default) or
+\code{"pointwise"}. Controls the confidence-interval bounds reported for the
+cohort-specific ATTs (in \code{catt_df}). \code{"simultaneous"} reports parametric
+simultaneous (family-wise, uniform) bands computed via \code{\link[=simultaneousCIs]{simultaneousCIs()}}:
+the band covers all cohort effects jointly with probability \code{1 - alpha},
+matching the default presentation of \code{did::aggte(cband = TRUE)}.
+\code{"pointwise"} reports per-effect Wald intervals (each covers its own
+effect with probability \code{1 - alpha}, no joint guarantee --- the behavior
+of versions <= 1.15.1). Both the interval bounds and the
+per-cohort p-values (\code{p_value}) follow \code{ci_type} (single-step
+multiplicity-adjusted under \code{"simultaneous"} --- this wrapper passes
+\code{indep_counts}, so \code{"conservative"} gives the same p-values as \code{"default"}
+--- and per-cohort Wald under \code{"pointwise"}; #200); the standard errors
+(\code{se}) are the same under both settings. \code{twfeCovs} estimates a single
+pooled effect per cohort, so only the cohort family is affected (it has no
+event-study surface). When standard errors are unavailable (e.g., a
+rank-deficient design) the bounds are \code{NA} under both settings. Default is
+\code{"simultaneous"}.}
 }
 \value{
-A named list with the following elements: \item{att_hat}{The
+An object of class \code{twfeCovs} containing the following elements:
+\item{att_hat}{The
 estimated overall average treatment effect for a randomly selected treated
-unit.} \item{att_se}{A standard error for the ATT. If \code{indep_counts} was
-provided, this standard error is asymptotically exact; otherwise, it is
-asymptotically conservative. If the Gram matrix is not invertible, this
-will be NA.}
+unit.} \item{att_se}{A standard error for the ATT (see \code{se_type}). If the
+Gram matrix is not invertible, this will be NA.}
 \item{att_p_value}{A two-sided p-value for the overall ATT against the
 null \code{H_0: tau = 0}, computed as \verb{2 * pnorm(-|att_hat / att_se|)}. \code{NA} if
 \code{att_se} is zero or \code{NA}. Standard post-OLS interpretation; \code{twfeCovs} does
 not perform selection.}
 \item{catt_hats}{A named vector containing the estimated average treatment
-effects for each cohort.} \item{catt_ses}{A named vector containing the
+effects for each cohort.} \item{catt_ses}{A vector containing the
 (asymptotically exact, non-conservative) standard errors for the estimated
-average treatment effects within each cohort. If the Gram matrix is not
-invertible, the entries are NA.}
+average treatment effects within each cohort, named by cohort when they were
+computed. If the Gram matrix is not invertible, the entries are NA.}
 \item{cohort_probs}{A vector of the estimated probabilities of being in each
 cohort conditional on being treated, which was used in calculating \code{att_hat}.
 If \code{indep_counts} was provided, \code{cohort_probs} was calculated from that;
 otherwise, it was calculated from the counts of units in each treated
-cohort in \code{pdata}.} \item{catt_df}{A dataframe displaying the cohort names,
-average treatment effects, standard errors, \code{1 - alpha} confidence
-interval bounds, and per-cohort p-values (\code{P_value}). No \code{selected}
-column; \code{twfeCovs} does not perform selection.}
+cohort in \code{pdata}.} \item{catt_df}{A data frame (with S3 class \code{c("catt_df", "data.frame")}) displaying the cohort names
+(\code{cohort}), average treatment effects (\code{estimate}), standard errors (\code{se}),
+\code{1 - alpha} confidence interval bounds (\code{ci_low}, \code{ci_high}), and
+per-cohort p-values (\code{p_value}). No \code{selected} column; \code{twfeCovs} does
+not perform selection. The \code{catt_df} S3 class makes \code{[[} / \code{$} / \code{[}
+access on the pre-1.11.0 Title-Case column names (\code{Cohort}, \verb{Estimated TE}, \code{SE}, \code{ConfIntLow}, \code{ConfIntHigh}, \code{P_value}) \code{stop()} with a
+migration message pointing to the new name. See \code{NEWS.md} for the
+rename table.}
 \item{beta_hat}{The full vector of estimated coefficients.}
 \item{treat_inds}{The indices of \code{beta_hat} corresponding to
-the treatment effects for each cohort at each time.}
-\item{treat_int_inds}{The indices of \code{beta_hat} corresponding to the
-interactions between the treatment effects for each cohort at each time and
-the covariates.} \item{sig_eps_sq}{Either the provided \code{sig_eps_sq} or
-the estimated one, if a value wasn't provided.} \item{sig_eps_c_sq}{Either
-the provided \code{sig_eps_c_sq} or the estimated one, if a value wasn't
-provided.}
+the treatment effects for each cohort.}
+\item{treat_int_inds}{Always \code{NULL} for \code{twfeCovs()}, which fits one pooled
+effect per cohort with no covariate-by-treatment interactions (retained as a
+slot for parity with the sibling estimator classes).} \item{sig_eps_sq}{The provided \code{sig_eps_sq} if both
+variances were provided, and otherwise the REML estimate.}
+\item{sig_eps_c_sq}{The provided \code{sig_eps_c_sq} if both variances were
+provided, and otherwise the REML estimate.}
 \item{X_ints}{The design matrix created containing all
 interactions, time and cohort dummies, etc.} \item{y}{The vector of
-responses, containing \code{nrow(X_ints)} entries.} \item{X_final}{The design
-matrix after applying the change in coordinates to fit the model and also
-multiplying on the left by the square root inverse of the estimated
-covariance matrix for each unit.} \item{y_final}{The final response after
-multiplying on the left by the square root inverse of the estimated
-covariance matrix for each unit.} \item{N}{The final number of units that
+responses, containing \code{nrow(X_ints)} entries.}
+\item{X_final}{The GLS-whitened design matrix of \code{twfeCovs()}'s model,
+which has one treatment column per cohort.}
+\item{y_final}{The GLS-whitened response \code{y}, with \code{p} zeros appended for
+the ridge penalty when \code{add_ridge} is \code{TRUE}.}
+\item{N}{The final number of units that
 were in the  data set used for estimation (after any units may have been
 removed because they were treated in the first time period).} \item{T}{The
-number of time periods in the final data set.} \item{R}{The final number of
-treated cohorts that appear in the final data set.} \item{d}{The final number
-of covariates that appear in the final data set (after any covariates may
-have been removed because they contained missing values or all contained the
-same value for every unit).} \item{p}{The final number of columns in the full
+number of time periods in the final data set.} \item{G}{The final number of
+treated cohorts that appear in the final data set.} \item{R}{Deprecated alias
+for \code{G}, retained for backward compatibility; populated with the same
+value. Use \code{G}. Will be removed in a future release.} \item{d}{The final
+number of covariate columns used in estimation, counting expanded factor
+indicators (for example, a numeric covariate plus a three-level factor
+contributes \code{d = 3}), after dropping any covariate column that has a missing
+value in the first time period for at least one retained unit or takes the
+same first-period value for every retained unit.} \item{p}{The final number of columns in the full
 set of covariates used to estimate the model.}
 \item{calc_ses}{Logical indicating whether standard errors were calculated.}
 \item{cohort_probs_overall}{A vector of the estimated cohort probabilities
 on the overall sample (treated and untreated), used in computing the
 variance of the overall ATT.}
 \item{indep_counts_used}{Logical scalar; \code{TRUE} if a valid \code{indep_counts}
-argument was provided and used for asymptotically-exact ATT inference,
+argument was provided, so the cohort probabilities came from it, and
 \code{FALSE} otherwise.}
 \item{se_type}{Character scalar; the \code{se_type} argument the user passed
-(\code{"default"} or \code{"cluster"}).}
-\item{y_mean}{Numeric scalar; mean of the original (pre-centering) response.
-Stored so downstream methods (\code{augment()}, \code{predict()}) can return fitted
-values on the original-response scale.}
-\item{response_col_name}{Character scalar; the response column name in
-the original \code{pdata}.}
+(\code{"default"}, \code{"conservative"}, or \code{"cluster"}).}
+\item{alpha}{The alpha level used for confidence intervals.}
+\item{ci_type}{Character scalar; the \code{ci_type} argument the user passed (\code{"simultaneous"} or \code{"pointwise"}), controlling whether the reported \code{catt_df} confidence-interval bounds are simultaneous (family-wise) or pointwise.}
+\item{catt_band_applied}{Logical scalar; \code{TRUE} when the fit-time cohort-family simultaneous band was computed and written into \code{catt_df}, and \code{FALSE} otherwise --- including when \code{ci_type = "pointwise"}, when standard errors were unavailable, and when the band construction degraded. It records only whether the band was applied: it does not imply the band is wider than the pointwise interval (they coincide when fewer than two effects have positive variance) and does not imply the band is informative (a degenerate fit can carry an all-zero band with \code{TRUE}).}
+\item{y_mean}{Numeric scalar; mean of the original (pre-centering) response,
+retained for slot parity with the sibling estimator classes (\code{augment()} is
+intentionally not defined for \code{twfeCovs} objects).}
+\item{response_col_name}{Character scalar; the response column name in the
+original \code{pdata}, retained for slot parity with the sibling estimator classes
+(\code{augment()} is intentionally not defined for \code{twfeCovs} objects and raises
+an error).}
 \item{time_var, unit_var, treatment}{Character scalars; the corresponding
 arguments the user passed.}
-\item{covs}{Character vector; the original \code{covs} argument (pre-factor-
+\item{covs}{Character vector; the original \code{covs} argument (before factor
 expansion).}
+\item{internal}{A list containing internal outputs that are typically
+not needed for interpretation, packaged here for parity with
+\code{fetwfe()} so downstream consumers can use a single canonical
+access path across all four estimator classes (#144). The first
+five sub-slots (\code{X_ints}, \code{y}, \code{X_final}, \code{y_final}, \code{calc_ses})
+are also duplicated at top level for backward compat;
+\code{variance_components} and \code{first_year} live only under
+\verb{$internal}:
+\describe{
+\item{X_ints}{The design matrix containing all interactions,
+time and cohort dummies, etc. Same value as top-level \code{X_ints}.}
+\item{y}{The vector of responses. Same as top-level \code{y}.}
+\item{X_final}{Same as top-level \code{X_final}.}
+\item{y_final}{The transformed response vector. Same as top-level
+\code{y_final}.}
+\item{calc_ses}{Logical indicating whether standard errors were
+calculated. Same as top-level \code{calc_ses}.}
+\item{variance_components}{A list exposing the two variance pieces
+(\code{att_var_1}, \code{att_var_2}) plus package-notation counterparts
+(\code{V_1}, \code{V_2}), the unit-scaled variance estimators
+(\code{tilde_v_N}, \code{tilde_v_N_C}, \code{tilde_v_N_C_pi_hat},
+\code{tilde_v_N_C_pi_hat_cons}, \code{tilde_v_N_cons}), and the \code{NT}-scaled
+\code{hat_v_N = T * tilde_v_N}. The Wald CI is
+\verb{[hat_T_N +- qnorm(1-alpha/2) * sqrt(tilde_v_N / N)]} (equivalently
+\code{sqrt(hat_v_N / (N * T))}, Section 6.3 of Faletto 2025). New in
+v1.12.0 (issue #141 + #146).}
+\item{first_year}{Integer or numeric scalar; the first (earliest)
+\code{time_var} value in the panel after \code{idCohorts()} processing. Read by
+\code{simultaneousCIs()} to map cohort labels to panel-time offsets
+(\code{eventStudy()} does not accept \code{twfeCovs} objects).}
+}
+}
+
+The returned object is an S3-classed \code{"twfeCovs"} list with
+\code{print()}, \code{summary()}, \code{coef()}, \code{tidy()},
+\code{glance()}, and \code{simultaneousCIs()} methods, matching the three
+sibling estimators. \code{plot()} is intentionally not defined --- \code{twfeCovs()}
+estimates one pooled effect per cohort, so there is no per-(cohort, time) /
+event-study structure to plot. \code{augment()} is intentionally not defined ---
+the coefficient vector lives in a reduced cohort-level basis that
+\code{augment()}'s fitted-value path does not match. Both raise an
+informative error (#58).
 }
 \description{
-This function runs the bridge-penalized extended two-way fixed effects estimator (\code{twfeCovs()}) on
-simulated data. It is simply a wrapper for \code{twfeCovs()}: it accepts an object of class
+This function runs the two-way fixed effects estimator with covariates, fit by least squares
+(\code{twfeCovs()}), on simulated data. It is simply a wrapper for \code{twfeCovs()}: it accepts an object of class
 \code{"FETWFE_simulated"} (produced by \code{simulateData()}) and unpacks the necessary
 components to pass to \code{twfeCovs()}. So the outputs match \code{twfeCovs()}, and the needed inputs
 match their counterparts in \code{twfeCovs()}.
@@ -121,10 +194,10 @@ match their counterparts in \code{twfeCovs()}.
 \examples{
 \dontrun{
   # Generate coefficients
-  coefs <- genCoefs(R = 5, T = 30, d = 12, density = 0.1, eff_size = 2, seed = 123)
+  coefs <- genCoefs(G = 5, T = 30, d = 12, density = 0.1, eff_size = 2, seed = 123)
 
   # Simulate data using the coefficients
-  sim_data <- simulateData(coefs, N = 120, sig_eps_sq = 5, sig_eps_c_sq = 5)
+  sim_data <- simulateData(coefs, N = 120, sig_eps_sq = 5, sig_eps_c_sq = 5, seed = 123)
 
   result <- twfeCovsWithSimulatedData(sim_data)
 }

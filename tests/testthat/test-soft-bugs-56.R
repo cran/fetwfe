@@ -31,7 +31,11 @@ test_that(".assemble_event_study_df masks zero and negative SEs to NA p-value", 
 		n_cohorts = c(2L, 2L, 1L, 1L),
 		estimates = c(0.5, -0.3, 0.2, 0.1),
 		ses = c(0.2, 0, -0.1, 0.15),
-		z = stats::qnorm(0.975)
+		z = stats::qnorm(0.975),
+		# #460: required, no default. FALSE matches what this call already
+		# exercises -- no `ci_low` / `ci_high` supplied, so the frame's bounds
+		# are the pointwise Wald construction.
+		band_applied = FALSE
 	)
 	# ses > 0: finite p-value.
 	expect_false(is.na(out$p_value[1]))
@@ -49,17 +53,19 @@ test_that(".assemble_event_study_df masks zero and negative SEs to NA p-value", 
 # ------------------------------------------------------------------------------
 
 .minimal_ols_call <- function(cohort_probs_overall) {
-	# Minimal valid call shape for getSecondVarTermOLS: R=2, num_treats=3,
-	# first_inds = c(1, 3) so sel_inds = list(1:2, 3:3) and unlist = 1:3.
+	# Minimal valid call shape for getSecondVarTermOLS: R=2, num_treats=3.
+	# Post-#180 (DC2) the function no longer accepts `first_inds` — the
+	# pre-#180 helper passed `first_inds = c(1L, 3L)` only to feed a
+	# tautological `stopifnot(all.equal(unlist(sel_inds), 1:num_treats))`
+	# assertion inside the function, which was dropped.
 	fetwfe:::getSecondVarTermOLS(
 		psi_mat = matrix(c(0.5, 0.5, 0, 0, 0, 1), nrow = 3, ncol = 2),
 		tes = c(1, 2, 3),
 		cohort_probs_overall = cohort_probs_overall,
-		first_inds = c(1L, 3L),
 		num_treats = 3L,
 		N = 100L,
 		T = 3L,
-		R = 2L
+		G = 2L
 	)
 }
 
@@ -97,7 +103,7 @@ test_that("getSecondVarTermOLS does NOT fire on sums inside the old (loose) band
 	d_inv <- fetwfe:::genInvTwoWayFusionTransformMat(
 		n_vars = 3L,
 		first_inds = c(1L, 3L),
-		R = 2L
+		G = 2L
 	)
 	fetwfe:::getSecondVarTermDataApp(
 		sel_treat_inds_shifted = 1:3,
@@ -107,7 +113,7 @@ test_that("getSecondVarTermOLS does NOT fire on sums inside the old (loose) band
 		num_treats = 3L,
 		N = 100L,
 		T = 3L,
-		R = 2L,
+		G = 2L,
 		d_inv_treat_sel = d_inv
 	)
 }

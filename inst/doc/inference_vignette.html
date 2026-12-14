@@ -12,9 +12,9 @@
 
 <meta name="author" content="Gregory Faletto" />
 
-<meta name="date" content="2026-11-19" />
+<meta name="date" content="2026-12-10" />
 
-<title>Standard errors in fetwfe: Assumption F1 and the experimental cluster-robust option</title>
+<title>Standard errors in fetwfe: the variance decomposition and se_type</title>
 
 <script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
 // be compatible with the behavior of Pandoc < 2.8).
@@ -339,190 +339,411 @@ code > span.er { color: #a61717; background-color: #e3d2d2; }
 
 
 
-<h1 class="title toc-ignore">Standard errors in fetwfe: Assumption F1
-and the experimental cluster-robust option</h1>
+<h1 class="title toc-ignore">Standard errors in fetwfe: the variance
+decomposition and se_type</h1>
 <h4 class="author">Gregory Faletto</h4>
-<h4 class="date">2026-11-19</h4>
+<h4 class="date">2026-12-10</h4>
 
 
 <div id="TOC">
 <ul>
-<li><a href="#what-att_se-and-catt_ses-are-under-assumption-f1" id="toc-what-att_se-and-catt_ses-are-under-assumption-f1">1. What
-<code>att_se</code> and <code>catt_ses</code> are under Assumption
-F1</a></li>
-<li><a href="#when-assumption-f1-may-be-restrictive-in-applied-did" id="toc-when-assumption-f1-may-be-restrictive-in-applied-did">2. When
-Assumption F1 may be restrictive in applied DiD</a>
+<li><a href="#tight-gaussian-confidence-intervals" id="toc-tight-gaussian-confidence-intervals">Tight Gaussian confidence
+intervals</a>
 <ul>
-<li><a href="#within-unit-serial-correlation-beyond-the-random-effect" id="toc-within-unit-serial-correlation-beyond-the-random-effect">2.1
-Within-unit serial correlation beyond the random effect</a></li>
-<li><a href="#heteroskedasticity-across-units" id="toc-heteroskedasticity-across-units">2.2 Heteroskedasticity across
-units</a></li>
-<li><a href="#higher-level-clustering" id="toc-higher-level-clustering">2.3 Higher-level clustering</a></li>
+<li><a href="#which-propensity-score-estimators-satisfy-the-orthogonality-condition" id="toc-which-propensity-score-estimators-satisfy-the-orthogonality-condition">Which
+propensity score estimators satisfy the orthogonality
+condition?</a></li>
+<li><a href="#the-conservative-fallback-se_type-conservative" id="toc-the-conservative-fallback-se_type-conservative">The conservative
+fallback (<code>se_type = &quot;conservative&quot;</code>)</a></li>
 </ul></li>
-<li><a href="#experimental-cluster-robust-standard-errors-via-se_type-cluster" id="toc-experimental-cluster-robust-standard-errors-via-se_type-cluster">3.
-Experimental: cluster-robust standard errors via
-<code>se_type = &quot;cluster&quot;</code></a>
+<li><a href="#the-two-variance-components" id="toc-the-two-variance-components">The two variance components</a>
 <ul>
-<li><a href="#the-formula" id="toc-the-formula">3.1 The formula</a></li>
-<li><a href="#why-we-call-this-experimental" id="toc-why-we-call-this-experimental">3.2 Why we call this
-experimental</a></li>
-<li><a href="#worked-example" id="toc-worked-example">3.3 Worked
+<li><a href="#regression-coefficient-variance-v_1" id="toc-regression-coefficient-variance-v_1">Regression coefficient
+variance
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mn>1</mn></msub><annotation encoding="application/x-tex">V_1</annotation></semantics></math>)</a></li>
+<li><a href="#propensity-score-variance-v_2" id="toc-propensity-score-variance-v_2">Propensity score variance
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mn>2</mn></msub><annotation encoding="application/x-tex">V_2</annotation></semantics></math>)</a></li>
+<li><a href="#combined-variance-tilde_v_n-and-the-papers-catalog" id="toc-combined-variance-tilde_v_n-and-the-papers-catalog">Combined
+variance: <code>tilde_v_N</code> and the paper’s catalog</a></li>
+<li><a href="#a-running-example" id="toc-a-running-example">A running
 example</a></li>
 </ul></li>
+<li><a href="#experimental-cluster-robust-standard-errors-se_type-cluster" id="toc-experimental-cluster-robust-standard-errors-se_type-cluster">Experimental
+cluster-robust standard errors (<code>se_type = &quot;cluster&quot;</code>)</a>
+<ul>
+<li><a href="#the-cr1-sandwich-formula" id="toc-the-cr1-sandwich-formula">The CR1 sandwich formula</a></li>
+<li><a href="#why-this-option-is-experimental" id="toc-why-this-option-is-experimental">Why this option is
+experimental</a></li>
+<li><a href="#worked-cluster-comparison" id="toc-worked-cluster-comparison">Worked cluster comparison</a></li>
+</ul></li>
+<li><a href="#choosing-the-bridge-penalty-parameter-lambda" id="toc-choosing-the-bridge-penalty-parameter-lambda">Choosing the
+bridge penalty parameter <code>lambda</code></a></li>
 <li><a href="#references" id="toc-references">References</a></li>
 </ul>
 </div>
 
 <div class="sourceCode" id="cb1"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb1-1"><a href="#cb1-1" tabindex="-1"></a><span class="fu">library</span>(fetwfe)</span></code></pre></div>
-<p>This vignette documents how <code>fetwfe()</code>,
+<p>This vignette explains how <code>fetwfe()</code>,
 <code>betwfe()</code>, <code>etwfe()</code>, and <code>twfeCovs()</code>
-compute their standard errors, what assumptions those standard errors
-rely on, and how to opt into an <em>experimental</em> unit-clustered
-alternative when the default assumptions look restrictive. The four
-estimators share the same inferential machinery, so the discussion
-applies to all of them; we use <code>fetwfe()</code> in the running
+compute their standard errors and how the bridge penalty
+<code>lambda</code> is chosen. All four estimators share the same
+inferential machinery. We’ll use <code>fetwfe()</code> for the running
 example.</p>
-<div id="what-att_se-and-catt_ses-are-under-assumption-f1" class="section level1">
-<h1>1. What <code>att_se</code> and <code>catt_ses</code> are under
-Assumption F1</h1>
-<p>By default, the package’s standard errors — the <code>att_se</code>
-slot on the returned object and the entries of <code>catt_ses</code> —
-are computed under paper Assumption F1 (Faletto 2025, <a href="https://arxiv.org/abs/2312.05985">arXiv:2312.05985</a>). In words,
-F1 says:</p>
+<p>For family-wise <strong>simultaneous confidence bands</strong>
+(<code>simultaneousCIs()</code>) and the zero-effect test based on
+selection consistency, see the companion vignette
+<code>vignette(&quot;simultaneous_cis_vignette&quot;, package = &quot;fetwfe&quot;)</code>.</p>
+<div id="tight-gaussian-confidence-intervals" class="section level1">
+<h1>Tight Gaussian confidence intervals</h1>
+<p>By default, the overall ATT standard error in <code>att_se</code>
+uses the tight Gaussian variance, building on the asymptotic normality
+results of Faletto (2025, <a href="https://arxiv.org/abs/2312.05985">arXiv:2312.05985</a>). Under the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mrow><mi>N</mi><mi>T</mi></mrow></msqrt><annotation encoding="application/x-tex">\sqrt{NT}</annotation></semantics></math>-scaling
+used in Faletto (2025), we can write the combined ATT variance as the
+sum of two pieces,</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><msubsup><mi>σ</mi><mi>ε</mi><mn>2</mn></msubsup><mspace width="0.167em"></mspace><msup><mi>𝛂</mi><mi>⊤</mi></msup><msup><mi>𝚺</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mi>𝛂</mi><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>V</mi><mn>2</mn></msub><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><msub><mi>v</mi><mi>ψ</mi></msub><mo stretchy="false" form="prefix">(</mo><msub><mi>𝛃</mi><mn>0</mn></msub><mo>,</mo><mi>𝒮</mi><mo stretchy="false" form="postfix">)</mo><mi>.</mi></mrow><annotation encoding="application/x-tex">
+V_1 \;=\; \sigma_\varepsilon^2 \, \boldsymbol{\alpha}^\top \boldsymbol{\Sigma}^{-1} \boldsymbol{\alpha},
+\qquad
+V_2 \;=\; v_\psi(\boldsymbol{\beta}_0, \mathcal{S}).
+</annotation></semantics></math></p>
+<p>Here
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mn>1</mn></msub><annotation encoding="application/x-tex">V_1</annotation></semantics></math>
+is the regression coefficient variance contribution from Kock (2013),
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mn>2</mn></msub><annotation encoding="application/x-tex">V_2</annotation></semantics></math>
+is the propensity score variance contribution. When cohort probabilities
+are estimated from the same sample using sample proportions (or another
+outcome-free influence-function propensity score estimator), the
+regression and propensity-score noise terms are asymptotically
+orthogonal, so the same-data confidence interval is asymptotically
+Gaussian with variance
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mo>+</mo><msub><mi>V</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">V_1 + V_2</annotation></semantics></math>—matching
+the independent-data variance in Theorem 6.4(b) of Faletto (2025).</p>
+<p>Not everything the package relies on is in the arXiv version of the
+paper yet. In arXiv v4 of Faletto (2025), Theorem 6.4(b) shows that the
+variance is exactly
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mo>+</mo><msub><mi>V</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">V_1 + V_2</annotation></semantics></math>
+when the cohort weights come from an independent sample. When the
+weights are estimated on the same data, Theorems 6.4(c) and C.1(h) give
+the conservative bound below. Three results the package relies on come
+from a revision of the paper. Since that revision is in preparation, the
+package’s documentation states them without theorem numbers:</p>
 <ul>
-<li><strong>Mean zero idiosyncratic shocks.</strong> Conditional on the
-unit random effect
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>i</mi></msub><annotation encoding="application/x-tex">c_i</annotation></semantics></math>,
-the cohort assignment
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>W</mi><mi>i</mi></msub><annotation encoding="application/x-tex">W_i</annotation></semantics></math>,
-and the covariates
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mi>i</mi></msub><annotation encoding="application/x-tex">X_i</annotation></semantics></math>,
-each observation-level error
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>u</mi><mrow><mi>i</mi><mi>t</mi></mrow></msub><annotation encoding="application/x-tex">u_{it}</annotation></semantics></math>
-has mean zero.</li>
-<li><strong>Compound-symmetric covariance.</strong>
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>u</mi><mrow><mi>i</mi><mo>⋅</mo></mrow></msub><mo>∣</mo><msub><mi>c</mi><mi>i</mi></msub><mo>,</mo><msub><mi>W</mi><mi>i</mi></msub><mo>,</mo><msub><mi>X</mi><mi>i</mi></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msubsup><mi>σ</mi><mi>ε</mi><mn>2</mn></msubsup><msub><mi>I</mi><mi>T</mi></msub></mrow><annotation encoding="application/x-tex">\mathrm{Var}(u_{i\cdot} \mid c_i, W_i, X_i) = \sigma_\varepsilon^2 I_T</annotation></semantics></math>.
-That is, the package allows for a unit-level random effect
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>i</mi></msub><annotation encoding="application/x-tex">c_i</annotation></semantics></math>
-(estimated as <code>sig_eps_c_sq</code>) but assumes <strong>no
-within-unit serial correlation beyond that random effect</strong>, and
-the idiosyncratic variance
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>σ</mi><mi>ε</mi><mn>2</mn></msubsup><annotation encoding="application/x-tex">\sigma_\varepsilon^2</annotation></semantics></math>
-(estimated as <code>sig_eps_sq</code>) is the same across units.</li>
-<li><strong>Independent units.</strong> The
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>N</mi><annotation encoding="application/x-tex">N</annotation></semantics></math>
-units are i.i.d. draws.</li>
+<li><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mo>+</mo><msub><mi>V</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">V_1 + V_2</annotation></semantics></math>
+is also exact for weights estimated on the same data by an outcome-free
+estimator. That’s why it’s the default.</li>
+<li>The theory and simulations behind the high-dimensional
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>p</mi><mo>≥</mo><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">p \geq NT</annotation></semantics></math>)
+debiased interval and bootstrap bands.</li>
+<li>The bounds
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>σ</mi><mi>max</mi><mo>⁡</mo></msub><mo>≤</mo><msqrt><mn>6</mn></msqrt></mrow><annotation encoding="application/x-tex">\sigma_{\max} \le \sqrt{6}</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>σ</mi><mi>min</mi><mo>⁡</mo></msub><mo>≥</mo><mn>1</mn><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>T</mi><msqrt><mrow><mn>2</mn><mi>T</mi></mrow></msqrt><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\sigma_{\min} \geq 1 / (T \sqrt{2T})</annotation></semantics></math>
+for the event-study fusion penalty.</li>
 </ul>
-<p>Under F1, the regression-coefficient covariance contribution to the
-ATT standard error is</p>
-<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>1</mn></msub><mo stretchy="false" form="prefix">(</mo><msub><mover><mi>τ</mi><mo accent="true">̂</mo></mover><mtext mathvariant="normal">ATT</mtext></msub><mo stretchy="false" form="postfix">)</mo><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><mfrac><msubsup><mi>σ</mi><mi>ε</mi><mn>2</mn></msubsup><mrow><mi>N</mi><mi>T</mi></mrow></mfrac><mspace width="0.278em"></mspace><msubsup><mi>ψ</mi><mtext mathvariant="normal">att</mtext><mi>⊤</mi></msubsup><msup><mover><mi>G</mi><mo accent="true">̂</mo></mover><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mi>ψ</mi><mtext mathvariant="normal">att</mtext></msub><mo>,</mo></mrow><annotation encoding="application/x-tex">
-\mathrm{Var}_1(\widehat{\tau}_{\text{ATT}})
+<p>One scaling detail is worth flagging up front. In Faletto (2025), the
+variance estimator
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>v</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><annotation encoding="application/x-tex">\hat{v}_N</annotation></semantics></math>
+(which converges in probability to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mo>+</mo><msub><mi>V</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">V_1 + V_2</annotation></semantics></math>)
+is scaled by
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">NT</annotation></semantics></math>,
+matching the
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mrow><mi>N</mi><mi>T</mi></mrow></msqrt><annotation encoding="application/x-tex">\sqrt{NT}</annotation></semantics></math>-scaled
+asymptotic distribution. On the fitted object, the package stores
+unit-scaled counterparts under
+<code>result$internal$variance_components</code>: <code>V_1</code> and
+<code>V_2</code> correspond to
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mi>/</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">V_1 / T</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>2</mn></msub><mi>/</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">V_2 / T</annotation></semantics></math>,
+with <code>V_1 = N * att_var_1</code> and
+<code>V_2 = N * att_var_2</code>, and their sum is the unit-scaled
+variance estimator
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>v</mi><mo accent="true">̃</mo></mover><mi>N</mi></msub><mo>:=</mo><msub><mover><mi>v</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mi>/</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">\tilde{v}_N := \hat{v}_N / T</annotation></semantics></math>.
+That gives
+<code>(V_1 + V_2) / N = att_var_1 + att_var_2 = att_se^2</code>.
+Concretely, the package returns</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mtext mathvariant="normal">SE</mtext><mo accent="true">̂</mo></mover><mo stretchy="false" form="prefix">(</mo><msub><mover><mi>τ</mi><mo accent="true">̂</mo></mover><mtext mathvariant="normal">ATT</mtext></msub><mo stretchy="false" form="postfix">)</mo><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><msqrt><mrow><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><mo>+</mo><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>2</mn></msub></mrow></msqrt><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><msqrt><mrow><msub><mover><mi>v</mi><mo accent="true">̃</mo></mover><mi>N</mi></msub><mspace width="0.167em"></mspace><mi>/</mi><mspace width="0.167em"></mspace><mi>N</mi></mrow></msqrt><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><msqrt><mrow><msub><mover><mi>v</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mspace width="0.167em"></mspace><mi>/</mi><mspace width="0.167em"></mspace><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mi>T</mi><mo stretchy="false" form="postfix">)</mo></mrow></msqrt><mo>,</mo></mrow><annotation encoding="application/x-tex">
+\widehat{\text{SE}}(\hat{\tau}_{\text{ATT}})
+\;=\;
+\sqrt{\widehat{\text{Var}}_1 + \widehat{\text{Var}}_2}
+\;=\;
+\sqrt{\tilde{v}_N \,/\, N}
+\;=\;
+\sqrt{\hat{v}_N \,/\, (NT)},
+</annotation></semantics></math></p>
+<p>and the Wald confidence interval from Section 6.3 of Faletto (2025)
+is</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mtext mathvariant="normal">CI</mtext><mi>N</mi></msub><mo stretchy="false" form="prefix">(</mo><msub><mover><mi>v</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo>;</mo><mspace width="0.167em"></mspace><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><mrow><mo stretchy="true" form="prefix">[</mo><mspace width="0.167em"></mspace><msub><mover><mi>T</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mspace width="0.278em"></mspace><mo>±</mo><mspace width="0.278em"></mspace><msub><mi>z</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi><mi>/</mi><mn>2</mn></mrow></msub><mspace width="0.167em"></mspace><msqrt><mrow><msub><mover><mi>v</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mspace width="0.167em"></mspace><mi>/</mi><mspace width="0.167em"></mspace><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mi>T</mi><mo stretchy="false" form="postfix">)</mo></mrow></msqrt><mspace width="0.167em"></mspace><mo stretchy="true" form="postfix">]</mo></mrow><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><mrow><mo stretchy="true" form="prefix">[</mo><mspace width="0.167em"></mspace><msub><mover><mi>T</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mspace width="0.278em"></mspace><mo>±</mo><mspace width="0.278em"></mspace><msub><mi>z</mi><mrow><mn>1</mn><mo>−</mo><mi>α</mi><mi>/</mi><mn>2</mn></mrow></msub><mspace width="0.167em"></mspace><msqrt><mrow><msub><mover><mi>v</mi><mo accent="true">̃</mo></mover><mi>N</mi></msub><mspace width="0.167em"></mspace><mi>/</mi><mspace width="0.167em"></mspace><mi>N</mi></mrow></msqrt><mspace width="0.167em"></mspace><mo stretchy="true" form="postfix">]</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\text{CI}_N(\hat{v}_N;\,\alpha)
+\;=\;
+\left[\,
+\hat{T}_N \;\pm\; z_{1 - \alpha/2}\,\sqrt{\hat{v}_N \,/\, (NT)}
+\,\right]
+\;=\;
+\left[\,
+\hat{T}_N \;\pm\; z_{1 - \alpha/2}\,\sqrt{\tilde{v}_N \,/\, N}
+\,\right].
+</annotation></semantics></math></p>
+<p>The per-cohort standard errors in <code>catt_ses</code> use only the
+first variance piece, described in the regression coefficient variance
+section below, and the <code>catt_df</code> intervals are built from
+them. Under the default <code>ci_type = &quot;simultaneous&quot;</code>, those
+bounds come from the cohort-family simultaneous band instead of
+<code>estimate ± z * se</code>.</p>
+<div id="which-propensity-score-estimators-satisfy-the-orthogonality-condition" class="section level2">
+<h2>Which propensity score estimators satisfy the orthogonality
+condition?</h2>
+<p>Asymptotic orthogonality between the regression and propensity-score
+variance terms holds whenever the cohort weight estimator
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>𝛙</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><annotation encoding="application/x-tex">\widehat{\boldsymbol{\psi}}_N</annotation></semantics></math>
+has an i.i.d. unit-level influence-function representation depending
+only on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>W</mi><mi>i</mi></msub><mo>,</mo><msub><mi>𝐗</mi><mi>i</mi></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(W_i, \boldsymbol{X}_i)</annotation></semantics></math>
+(and not on outcome residuals). That covers every standard parametric or
+semi-parametric propensity score estimator:</p>
+<ul>
+<li><strong>Cohort sample proportions</strong>
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>π</mi><mo accent="true">̂</mo></mover><mi>g</mi></msub><mo>=</mo><msub><mi>N</mi><mi>g</mi></msub><mi>/</mi><mi>N</mi></mrow><annotation encoding="application/x-tex">\widehat{\pi}_g = N_g / N</annotation></semantics></math>—the
+package’s default propensity score estimator. Out of the box, the tight
+Gaussian CI is asymptotically exact.</li>
+<li><strong>Multinomial-logit MLE</strong> for
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><mi>W</mi><mo>=</mo><mi>g</mi><mo>∣</mo><mi>𝐗</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P(W = g \mid \boldsymbol{X})</annotation></semantics></math>.</li>
+<li><strong>Any GLM</strong> fit by maximum likelihood on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>∣</mo><mi>𝐗</mi></mrow><annotation encoding="application/x-tex">W \mid \boldsymbol{X}</annotation></semantics></math>.</li>
+<li><strong>Kernel or series regression</strong> of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>𝟏</mn><mo stretchy="false" form="prefix">{</mo><mi>W</mi><mo>=</mo><mi>g</mi><mo stretchy="false" form="postfix">}</mo></mrow><annotation encoding="application/x-tex">\mathbf{1}\{W = g\}</annotation></semantics></math>
+on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>𝐗</mi><annotation encoding="application/x-tex">\boldsymbol{X}</annotation></semantics></math>.</li>
+</ul>
+<p>The condition fails for <strong>Robins-Rotnitzky-style augmented
+doubly-robust estimators</strong>, which inject outcome residuals into
+the propensity weights. The package doesn’t ship an estimator of that
+kind and doesn’t yet accept user-supplied propensity weights.</p>
+</div>
+<div id="the-conservative-fallback-se_type-conservative" class="section level2">
+<h2>The conservative fallback
+(<code>se_type = &quot;conservative&quot;</code>)</h2>
+<p>You can pass <code>se_type = &quot;conservative&quot;</code> to switch
+<code>att_se</code> to the Cauchy-Schwarz upper bound, which arXiv v4 of
+Faletto (2025) proves for cohort weights estimated on the same data
+(Theorems 6.4(c) and C.1(h)):</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mtext mathvariant="normal">SE</mtext><mo accent="true">̂</mo></mover><mo stretchy="false" form="prefix">(</mo><msub><mover><mi>τ</mi><mo accent="true">̂</mo></mover><mtext mathvariant="normal">ATT</mtext></msub><mo stretchy="false" form="postfix">)</mo><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><msqrt><mrow><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><mo>+</mo><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>2</mn></msub><mo>+</mo><mn>2</mn><msqrt><mrow><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><mspace width="0.167em"></mspace><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>2</mn></msub></mrow></msqrt></mrow></msqrt><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\widehat{\text{SE}}(\hat{\tau}_{\text{ATT}})
+\;=\;
+\sqrt{\widehat{\text{Var}}_1 + \widehat{\text{Var}}_2 + 2\sqrt{\widehat{\text{Var}}_1\,\widehat{\text{Var}}_2}}.
+</annotation></semantics></math></p>
+<p>Because <code>&quot;default&quot;</code> is exact for outcome-free estimators
+(see the note above), <code>&quot;conservative&quot;</code> is only needed when a
+cohort weight estimator uses outcome residuals and may correlate with
+regression noise, or if you want to compare against the conservative
+Cauchy-Schwarz bound directly (see <code>?fetwfe</code>).</p>
+</div>
+</div>
+<div id="the-two-variance-components" class="section level1">
+<h1>The two variance components</h1>
+<p>Both pieces of the combined ATT variance are estimated during fitting
+and stored under <code>result$internal$variance_components</code>.</p>
+<div id="regression-coefficient-variance-v_1" class="section level2">
+<h2>Regression coefficient variance
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mn>1</mn></msub><annotation encoding="application/x-tex">V_1</annotation></semantics></math>)</h2>
+<p>The regression coefficient piece is</p>
+<p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><mfrac><msubsup><mi>σ</mi><mi>ε</mi><mn>2</mn></msubsup><mrow><mi>N</mi><mi>T</mi></mrow></mfrac><mspace width="0.278em"></mspace><msubsup><mi>ψ</mi><mtext mathvariant="normal">att</mtext><mi>⊤</mi></msubsup><msup><mover><mi>G</mi><mo accent="true">̂</mo></mover><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mi>ψ</mi><mtext mathvariant="normal">att</mtext></msub><mo>,</mo></mrow><annotation encoding="application/x-tex">
+\widehat{\text{Var}}_1
 \;=\;
 \frac{\sigma_\varepsilon^2}{NT}\;\psi_{\text{att}}^\top \widehat G^{-1} \psi_{\text{att}},
 </annotation></semantics></math></p>
 <p>where
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mover><mi>G</mi><mo accent="true">̂</mo></mover><mrow><mi>−</mi><mn>1</mn></mrow></msup><annotation encoding="application/x-tex">\widehat G^{-1}</annotation></semantics></math>
-is the Gram inverse on the bridge-selected support and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>G</mi><mo accent="true">̂</mo></mover><mo>=</mo><mfrac><mn>1</mn><mrow><mi>N</mi><mi>T</mi></mrow></mfrac><msubsup><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover><mi>⊤</mi></msubsup><msub><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover></msub></mrow><annotation encoding="application/x-tex">\widehat G = \frac{1}{NT} X_{\widehat{S}}^\top X_{\widehat{S}}</annotation></semantics></math>
+is the scaled Gram matrix of the centered design
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover></msub><annotation encoding="application/x-tex">X_{\widehat{S}}</annotation></semantics></math>
+(defined in the cluster-robust section below) on the selected support
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>S</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\widehat{S}</annotation></semantics></math>,
+and
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ψ</mi><mtext mathvariant="normal">att</mtext></msub><annotation encoding="application/x-tex">\psi_{\text{att}}</annotation></semantics></math>
-encodes the cohort-weighted ATT contrast. The cohort-specific SEs
-(<code>catt_ses</code>) have the same form with a cohort selector
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ψ</mi><mi>r</mi></msub><annotation encoding="application/x-tex">\psi_r</annotation></semantics></math>
+encodes the cohort-weighted ATT contrast. The per-cohort standard errors
+in <code>catt_ses</code> have the same form, with a cohort selector
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ψ</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\psi_g</annotation></semantics></math>
 in place of
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ψ</mi><mtext mathvariant="normal">att</mtext></msub><annotation encoding="application/x-tex">\psi_{\text{att}}</annotation></semantics></math>.</p>
-<p>The overall ATT carries a second variance term,
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>2</mn></msub><annotation encoding="application/x-tex">\mathrm{Var}_2</annotation></semantics></math>,
-that comes from estimating the cohort-membership probabilities
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>π</mi><mo accent="true">̂</mo></mover><mi>r</mi></msub><annotation encoding="application/x-tex">\widehat\pi_r</annotation></semantics></math>.
-This term scales like
+<p>The package stores
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_1</annotation></semantics></math>
+as <code>result$internal$variance_components$att_var_1</code>, and its
+unit-scaled package counterpart as
+<code>result$internal$variance_components$V_1</code>, where
+<code>V_1 = N * att_var_1</code>.</p>
+</div>
+<div id="propensity-score-variance-v_2" class="section level2">
+<h2>Propensity score variance
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>V</mi><mn>2</mn></msub><annotation encoding="application/x-tex">V_2</annotation></semantics></math>)</h2>
+<p>The propensity score piece captures the variability from estimating
+the cohort membership probabilities
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>π</mi><mo accent="true">̂</mo></mover><mi>g</mi></msub><annotation encoding="application/x-tex">\widehat{\pi}_g</annotation></semantics></math>.
+It scales like
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>1</mn><mi>/</mi><mi>N</mi></mrow><annotation encoding="application/x-tex">1/N</annotation></semantics></math>
-and is unrelated to the regression residuals.</p>
+and doesn’t depend on the regression residuals. The package stores
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>2</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_2</annotation></semantics></math>
+as <code>result$internal$variance_components$att_var_2</code>, and its
+unit-scaled package counterpart as
+<code>result$internal$variance_components$V_2</code>, with
+<code>V_2 = N * att_var_2</code>.</p>
+</div>
+<div id="combined-variance-tilde_v_n-and-the-papers-catalog" class="section level2">
+<h2>Combined variance: <code>tilde_v_N</code> and the paper’s
+catalog</h2>
+<p>The unit-scaled total variance
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>v</mi><mo accent="true">̃</mo></mover><mi>N</mi></msub><mo>=</mo><mi>N</mi><mo>⋅</mo><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mo stretchy="false" form="prefix">(</mo><msub><mover><mi>T</mi><mo accent="true">̂</mo></mover><mi>N</mi></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\tilde{v}_N = N \cdot \widehat{\text{Var}}(\hat{T}_N)</annotation></semantics></math>
+is stored as <code>result$internal$variance_components$tilde_v_N</code>.
+Using the unit-scaled package slots <code>V_1</code> and
+<code>V_2</code>, <code>tilde_v_N</code> equals <code>V_1 + V_2</code>
+under <code>se_type = &quot;default&quot;</code> and
+<code>se_type = &quot;cluster&quot;</code>, and equals
+<code>V_1 + V_2 + 2 * sqrt(V_1 * V_2)</code> under
+<code>se_type = &quot;conservative&quot;</code> (without
+<code>indep_counts</code>; see below). The
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>N</mi><mi>T</mi></mrow><annotation encoding="application/x-tex">NT</annotation></semantics></math>-scaled
+paper quantity <code>hat_v_N = T * tilde_v_N</code> is stored alongside
+it.</p>
+<p>Faletto (2025) catalogs six variance estimators. The package exposes
+the four that apply to the ATT (the other two apply to the conditional
+ATT,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mtext mathvariant="normal">CATT</mtext><mo stretchy="false" form="prefix">(</mo><mi>x</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\text{CATT}(x)</annotation></semantics></math>):</p>
+<table>
+<colgroup>
+<col width="28%" />
+<col width="28%" />
+<col width="42%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Slot</th>
+<th>Faletto (2025) location</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>tilde_v_N_C</code></td>
+<td>Appendix E.2</td>
+<td>Fixed-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>π</mi><annotation encoding="application/x-tex">\pi</annotation></semantics></math>
+exact (no propensity score noise)</td>
+</tr>
+<tr class="even">
+<td><code>tilde_v_N_C_pi_hat</code></td>
+<td>Appendix E.2</td>
+<td>Random-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>π</mi><annotation encoding="application/x-tex">\pi</annotation></semantics></math>
+tight Gaussian (exact; see the note above)</td>
+</tr>
+<tr class="odd">
+<td><code>tilde_v_N_C_pi_hat_cons</code></td>
+<td>Appendix E.2</td>
+<td>Random-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>π</mi><annotation encoding="application/x-tex">\pi</annotation></semantics></math>
+conservative (Cauchy-Schwarz)</td>
+</tr>
+<tr class="even">
+<td><code>tilde_v_N_cons</code></td>
+<td>Appendix C, Theorem C.1(h)</td>
+<td>Subgaussian conservative bound</td>
+</tr>
+</tbody>
+</table>
+<p>By default, <code>att_se</code> comes from
+<code>tilde_v_N_C_pi_hat</code> via
+<code>sqrt(tilde_v_N_C_pi_hat / N)</code>. Setting
+<code>se_type = &quot;conservative&quot;</code> switches <code>att_se</code> to
+<code>tilde_v_N_C_pi_hat_cons</code>. When you pass
+<code>indep_counts</code> for the two-sample regime, the exact
+two-sample formula <code>tilde_v_N_C_pi_hat</code> applies under every
+<code>se_type</code>. So <code>&quot;conservative&quot;</code> returns the same
+<code>att_se</code> as <code>&quot;default&quot;</code>, while
+<code>&quot;cluster&quot;</code> still swaps in the cluster-robust sandwich for
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_1</annotation></semantics></math>
+(see the cluster-robust section below).</p>
+</div>
+<div id="a-running-example" class="section level2">
+<h2>A running example</h2>
+<p>We’ll use the following small simulated panel and its default fit for
+the cluster-robust comparison below.</p>
+<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2026</span>)</span>
+<span id="cb2-2"><a href="#cb2-2" tabindex="-1"></a>sim_coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(<span class="at">G =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">6</span>, <span class="at">d =</span> <span class="dv">2</span>, <span class="at">density =</span> <span class="fl">0.5</span>, <span class="at">eff_size =</span> <span class="dv">2</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" tabindex="-1"></a><span class="co"># sim_coefs was built without a seed, so draw from the ambient generator</span></span>
+<span id="cb2-4"><a href="#cb2-4" tabindex="-1"></a><span class="co"># (seeded just above); seed = NA selects the ambient generator silently.</span></span>
+<span id="cb2-5"><a href="#cb2-5" tabindex="-1"></a>sim_data <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
+<span id="cb2-6"><a href="#cb2-6" tabindex="-1"></a>  sim_coefs,</span>
+<span id="cb2-7"><a href="#cb2-7" tabindex="-1"></a>  <span class="at">N =</span> <span class="dv">120</span>,</span>
+<span id="cb2-8"><a href="#cb2-8" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> <span class="dv">1</span>,</span>
+<span id="cb2-9"><a href="#cb2-9" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> <span class="fl">0.5</span>,</span>
+<span id="cb2-10"><a href="#cb2-10" tabindex="-1"></a>  <span class="at">seed =</span> <span class="cn">NA</span></span>
+<span id="cb2-11"><a href="#cb2-11" tabindex="-1"></a>)</span>
+<span id="cb2-12"><a href="#cb2-12" tabindex="-1"></a></span>
+<span id="cb2-13"><a href="#cb2-13" tabindex="-1"></a>res_default <span class="ot">&lt;-</span> <span class="fu">fetwfe</span>(</span>
+<span id="cb2-14"><a href="#cb2-14" tabindex="-1"></a>  <span class="at">pdata =</span> sim_data<span class="sc">$</span>pdata,</span>
+<span id="cb2-15"><a href="#cb2-15" tabindex="-1"></a>  <span class="at">time_var =</span> sim_data<span class="sc">$</span>time_var,</span>
+<span id="cb2-16"><a href="#cb2-16" tabindex="-1"></a>  <span class="at">unit_var =</span> sim_data<span class="sc">$</span>unit_var,</span>
+<span id="cb2-17"><a href="#cb2-17" tabindex="-1"></a>  <span class="at">treatment =</span> sim_data<span class="sc">$</span>treatment,</span>
+<span id="cb2-18"><a href="#cb2-18" tabindex="-1"></a>  <span class="at">covs =</span> sim_data<span class="sc">$</span>covs,</span>
+<span id="cb2-19"><a href="#cb2-19" tabindex="-1"></a>  <span class="at">response =</span> sim_data<span class="sc">$</span>response,</span>
+<span id="cb2-20"><a href="#cb2-20" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> sim_data<span class="sc">$</span>sig_eps_sq,</span>
+<span id="cb2-21"><a href="#cb2-21" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> sim_data<span class="sc">$</span>sig_eps_c_sq</span>
+<span id="cb2-22"><a href="#cb2-22" tabindex="-1"></a>)</span></code></pre></div>
+</div>
+</div>
+<div id="experimental-cluster-robust-standard-errors-se_type-cluster" class="section level1">
+<h1>Experimental cluster-robust standard errors
+(<code>se_type = &quot;cluster&quot;</code>)</h1>
+<p>The default standard errors rely on the model-based error structure
+of Assumption F1 (homoskedastic idiosyncratic noise and a unit random
+effect) and the i.i.d.-units condition of Assumption F2 in Faletto
+(2025). In applied DiD work, you might reasonably worry that those
+assumptions don’t hold:</p>
 <ul>
-<li>If you pass <code>indep_counts</code>, the package treats the
-cohort-membership counts as coming from an independent split, so the two
-variance terms simply add:
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>1</mn></msub><mo>+</mo><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">\mathrm{Var}_1 + \mathrm{Var}_2</annotation></semantics></math>
-is asymptotically exact.</li>
-<li>If <code>indep_counts</code> is omitted (the common case), the
-package returns the conservative Cauchy-Schwarz bound
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>1</mn></msub><mo>+</mo><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>2</mn></msub><mo>+</mo><mn>2</mn><msqrt><mrow><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>1</mn></msub><mspace width="0.167em"></mspace><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>2</mn></msub></mrow></msqrt></mrow><annotation encoding="application/x-tex">\mathrm{Var}_1 + \mathrm{Var}_2 + 2\sqrt{\mathrm{Var}_1\,\mathrm{Var}_2}</annotation></semantics></math>,
-which is valid under any covariance between the two pieces.</li>
-</ul>
-<p>Either way, the standard error printed and stored on the object is
-the square root of this combined variance.</p>
-</div>
-<div id="when-assumption-f1-may-be-restrictive-in-applied-did" class="section level1">
-<h1>2. When Assumption F1 may be restrictive in applied DiD</h1>
-<p>Assumption F1 is the workhorse setting in the paper and it is
-well-suited to the asymptotic theory underpinning Theorems 6.1–6.3. In
-applied DiD work, however, it is not unusual to suspect one or more of
-the following violations:</p>
-<div id="within-unit-serial-correlation-beyond-the-random-effect" class="section level2">
-<h2>2.1 Within-unit serial correlation beyond the random effect</h2>
-<p>The unit random effect
+<li><strong>Within-unit serial correlation beyond the random
+effect.</strong> The unit random effect
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>i</mi></msub><annotation encoding="application/x-tex">c_i</annotation></semantics></math>
-in F1 absorbs a single, time-constant deviation per unit. It does
-<em>not</em> model serial correlation in the idiosyncratic shocks: under
-F1,
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>u</mi><mrow><mi>i</mi><mi>t</mi></mrow></msub><annotation encoding="application/x-tex">u_{it}</annotation></semantics></math>
-and
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>u</mi><mrow><mi>i</mi><mo>,</mo><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><annotation encoding="application/x-tex">u_{i,t-1}</annotation></semantics></math>
-are uncorrelated once
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>c</mi><mi>i</mi></msub><annotation encoding="application/x-tex">c_i</annotation></semantics></math>
-is conditioned on. In practice, panel outcomes often exhibit residual
-time-series structure (mean reversion, lagged shocks, sticky deviations)
-that the random effect alone cannot explain. Bertrand, Duflo, and
-Mullainathan (2004) is the classic warning that ignoring within-unit
-serial correlation can drastically understate DiD standard errors.</p>
-</div>
-<div id="heteroskedasticity-across-units" class="section level2">
-<h2>2.2 Heteroskedasticity across units</h2>
-<p>F1 imposes a single
+absorbs only a single time-constant shift per unit and doesn’t model
+serial correlation in the idiosyncratic shocks. Bertrand, Duflo, and
+Mullainathan (2004) showed that ignoring within-unit serial correlation
+can severely understate DiD standard errors.</li>
+<li><strong>Heteroskedasticity across units.</strong> Assumption F1
+imposes a single
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msubsup><mi>σ</mi><mi>ε</mi><mn>2</mn></msubsup><annotation encoding="application/x-tex">\sigma_\varepsilon^2</annotation></semantics></math>
-across all units. If the residual variance differs across, say, large
-vs. small states, or volatile vs. stable industries, the model-based
-variance can be off in either direction relative to a
-heteroskedasticity-robust alternative.</p>
-</div>
-<div id="higher-level-clustering" class="section level2">
-<h2>2.3 Higher-level clustering</h2>
-<p>F1 treats units as i.i.d. If observations within a state-year,
-industry-year, or other higher-level grouping share unobserved shocks
-across multiple sampled units, the variance estimated under F1 will
-understate the true sampling variability. The package’s current data
-model does not target this case directly: the natural opt-in cluster
-level (which is the level the experimental option below uses) is the
-unit itself.</p>
-<p>In all three cases, a textbook fix is to replace the model-based
-variance with a sandwich estimator that does not rely on the
-compound-symmetric covariance structure.</p>
-</div>
-</div>
-<div id="experimental-cluster-robust-standard-errors-via-se_type-cluster" class="section level1">
-<h1>3. Experimental: cluster-robust standard errors via
-<code>se_type = &quot;cluster&quot;</code></h1>
-<p>Starting in version 1.6.0, all four estimators
-(<code>fetwfe()</code>, <code>betwfe()</code>, <code>etwfe()</code>,
-<code>twfeCovs()</code>) and their <code>*WithSimulatedData()</code>
-wrappers accept an experimental <code>se_type</code> argument:</p>
-<div class="sourceCode" id="cb2"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb2-1"><a href="#cb2-1" tabindex="-1"></a><span class="fu">fetwfe</span>(..., <span class="at">se_type =</span> <span class="st">&quot;cluster&quot;</span>)</span></code></pre></div>
-<p>Setting <code>se_type = &quot;cluster&quot;</code> swaps the model-based
-regression-coefficient variance
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>1</mn></msub><annotation encoding="application/x-tex">\mathrm{Var}_1</annotation></semantics></math>
-for a <strong>unit-clustered Liang-Zeger CR1 sandwich</strong> computed
-on the bridge-selected support. The default
-(<code>se_type = &quot;default&quot;</code>) is unchanged.</p>
-<div id="the-formula" class="section level2">
-<h2>3.1 The formula</h2>
+across all units.</li>
+<li><strong>Higher-level clustering.</strong> Assumption F2 treats units
+as i.i.d. If observations within a state-year or industry-year share
+unobserved shocks, a unit-level variance can be too small.</li>
+</ul>
+<p>All four estimators accept an experimental
+<code>se_type = &quot;cluster&quot;</code> option:</p>
+<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="fu">fetwfe</span>(..., <span class="at">se_type =</span> <span class="st">&quot;cluster&quot;</span>)</span></code></pre></div>
+<p>Setting <code>se_type = &quot;cluster&quot;</code> replaces the model-based
+regression coefficient variance
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_1</annotation></semantics></math>
+(<code>att_var_1</code>, unit-scaled <code>V_1</code>) with a
+<strong>unit-clustered Liang-Zeger CR1 sandwich</strong> on the support
+defined below. The propensity score variance
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>2</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_2</annotation></semantics></math>
+(<code>att_var_2</code>, unit-scaled <code>V_2</code>) and the additive
+combination
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mn>1</mn></msub><mo>+</mo><msub><mi>V</mi><mn>2</mn></msub></mrow><annotation encoding="application/x-tex">V_1 + V_2</annotation></semantics></math>
+don’t change—only the regression coefficient piece switches.</p>
+<div id="the-cr1-sandwich-formula" class="section level2">
+<h2>The CR1 sandwich formula</h2>
 <p>Let
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>S</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\widehat{S}</annotation></semantics></math>
-be the support selected by the bridge regression,
+be the bridge-selected support for <code>fetwfe()</code> and
+<code>betwfe()</code>, and the full design for <code>etwfe()</code> and
+<code>twfeCovs()</code>, which use no bridge penalty. Let
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover></msub><annotation encoding="application/x-tex">X_{\widehat{S}}</annotation></semantics></math>
-the corresponding design matrix in the coordinate system the regression
-was solved in (GLS-transformed for ETWFE/twfeCovs,
-fusion-then-GLS-transformed for FETWFE/BETWFE), and
+be the corresponding design matrix in the coordinate system where the
+regression is solved (GLS-transformed for <code>etwfe()</code>,
+<code>twfeCovs()</code>, and <code>betwfe()</code>, and
+fusion-then-GLS-transformed for <code>fetwfe()</code>), with its columns
+centered to absorb the intercept. Let
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>ε</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\widehat\varepsilon</annotation></semantics></math>
-the residuals from OLS on that selected support. The cluster-robust
-variance is</p>
+be the residuals from OLS on
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>S</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\widehat{S}</annotation></semantics></math>.
+The cluster-robust variance matrix is</p>
 <p><math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>V</mi><mtext mathvariant="normal">CR</mtext></msub><mspace width="0.278em"></mspace><mo>=</mo><mspace width="0.278em"></mspace><mfrac><mi>N</mi><mrow><mi>N</mi><mo>−</mo><mn>1</mn></mrow></mfrac><mspace width="0.278em"></mspace><mo stretchy="false" form="prefix">(</mo><msubsup><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover><mi>⊤</mi></msubsup><msub><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover></msub><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><mspace width="0.278em"></mspace><mrow><mo stretchy="true" form="prefix">(</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>N</mi></munderover><msubsup><mi>X</mi><mrow><mi>i</mi><mo>⋅</mo><mover><mi>S</mi><mo accent="true">̂</mo></mover></mrow><mi>⊤</mi></msubsup><msub><mover><mi>ε</mi><mo accent="true">̂</mo></mover><mrow><mi>i</mi><mo>⋅</mo></mrow></msub><msubsup><mover><mi>ε</mi><mo accent="true">̂</mo></mover><mrow><mi>i</mi><mo>⋅</mo></mrow><mi>⊤</mi></msubsup><msub><mi>X</mi><mrow><mi>i</mi><mo>⋅</mo><mover><mi>S</mi><mo accent="true">̂</mo></mover></mrow></msub><mo stretchy="true" form="postfix">)</mo></mrow><mspace width="0.278em"></mspace><mo stretchy="false" form="prefix">(</mo><msubsup><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover><mi>⊤</mi></msubsup><msub><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover></msub><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><mo>,</mo></mrow><annotation encoding="application/x-tex">
 V_{\text{CR}}
 \;=\;
@@ -535,113 +756,145 @@ V_{\text{CR}}
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>i</mi><mo>=</mo><mn>1</mn><mo>,</mo><mi>…</mi><mo>,</mo><mi>N</mi></mrow><annotation encoding="application/x-tex">i = 1, \dots, N</annotation></semantics></math>
 as clusters and an
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>N</mi><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mo>−</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">N/(N-1)</annotation></semantics></math>
-small-sample adjustment (matching
-<code>sandwich::vcovCL(cadjust = TRUE, type = &quot;HC0&quot;)</code>). The CATT
-SE for cohort
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>r</mi><annotation encoding="application/x-tex">r</annotation></semantics></math>
+small-sample adjustment. Centering the columns of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>X</mi><mover><mi>S</mi><mo accent="true">̂</mo></mover></msub><annotation encoding="application/x-tex">X_{\widehat{S}}</annotation></semantics></math>
+absorbs the intercept so this sandwich matches
+<code>sandwich::vcovCL(cadjust = TRUE, type = &quot;HC0&quot;)</code>.</p>
+<p>The CATT standard error for cohort
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>g</mi><annotation encoding="application/x-tex">g</annotation></semantics></math>
 is
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mrow><msubsup><mi>ψ</mi><mi>r</mi><mi>⊤</mi></msubsup><msub><mi>V</mi><mtext mathvariant="normal">CR</mtext></msub><msub><mi>ψ</mi><mi>r</mi></msub></mrow></msqrt><annotation encoding="application/x-tex">\sqrt{\psi_r^\top V_{\text{CR}} \psi_r}</annotation></semantics></math>
-(using a zero-padded
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ψ</mi><mi>r</mi></msub><annotation encoding="application/x-tex">\psi_r</annotation></semantics></math>
-on the full selected support); the ATT regression-coefficient variance
-is
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mrow><msubsup><mi>ψ</mi><mi>g</mi><mi>⊤</mi></msubsup><msub><mi>V</mi><mtext mathvariant="normal">CR</mtext></msub><msub><mi>ψ</mi><mi>g</mi></msub></mrow></msqrt><annotation encoding="application/x-tex">\sqrt{\psi_g^\top V_{\text{CR}} \psi_g}</annotation></semantics></math>,
+with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ψ</mi><mi>g</mi></msub><annotation encoding="application/x-tex">\psi_g</annotation></semantics></math>
+zero-padded to all of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>S</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\widehat{S}</annotation></semantics></math>.
+The ATT regression coefficient variance is
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msubsup><mi>ψ</mi><mtext mathvariant="normal">att</mtext><mi>⊤</mi></msubsup><msub><mi>V</mi><mtext mathvariant="normal">CR</mtext></msub><msub><mi>ψ</mi><mtext mathvariant="normal">att</mtext></msub></mrow><annotation encoding="application/x-tex">\psi_{\text{att}}^\top V_{\text{CR}} \psi_{\text{att}}</annotation></semantics></math>,
 replacing
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>1</mn></msub><annotation encoding="application/x-tex">\mathrm{Var}_1</annotation></semantics></math>
-above. The second variance term
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mn>2</mn></msub><annotation encoding="application/x-tex">\mathrm{Var}_2</annotation></semantics></math>
-(from estimating cohort probabilities) is unchanged because it depends
-on empirical cohort proportions, not regression residuals; the
-conservative-vs-asymptotically-exact combination logic also carries
-through unchanged.</p>
-<p>For FETWFE and BETWFE, <code>se_type = &quot;cluster&quot;</code> is only
-meaningful when <code>q &lt; 1</code> (the bridge oracle property is
-required); for <code>q &gt;= 1</code> the cluster path returns
-<code>NA</code> just like the default. ETWFE and <code>twfeCovs</code>
-have no <code>q</code> argument, so the cluster path always runs when
-the Gram matrix is invertible.</p>
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>1</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_1</annotation></semantics></math>
+(<code>att_var_1</code>, with <code>V_1 = N * att_var_1</code>). Because
+the propensity score piece
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mtext mathvariant="normal">Var</mtext><mo accent="true">̂</mo></mover><mn>2</mn></msub><annotation encoding="application/x-tex">\widehat{\text{Var}}_2</annotation></semantics></math>
+depends only on empirical cohort proportions and doesn’t involve
+regression residuals, it doesn’t change.</p>
+<p>For <code>fetwfe()</code> and <code>betwfe()</code>,
+<code>se_type = &quot;cluster&quot;</code> requires <code>q &lt; 1</code>, since
+the formula relies on the bridge oracle property. When
+<code>q = 1</code> (the lasso), the cluster path returns <code>NA</code>
+just like the default. Because <code>etwfe()</code> and
+<code>twfeCovs()</code> have no <code>q</code> argument, their cluster
+path always runs whenever the Gram matrix is invertible.</p>
 </div>
-<div id="why-we-call-this-experimental" class="section level2">
-<h2>3.2 Why we call this experimental</h2>
-<p>The CR1 sandwich is a textbook estimator and the package’s
+<div id="why-this-option-is-experimental" class="section level2">
+<h2>Why this option is experimental</h2>
+<p>The CR1 sandwich is a standard textbook estimator, and the package’s
 implementation matches <code>sandwich::vcovCL()</code> to numerical
-precision on a clean panel without selection. What is <em>not</em> yet
-covered by the paper’s theory is:</p>
+precision on a clean panel without variable selection. Two theoretical
+pieces aren’t yet proved in Faletto (2025):</p>
 <ul>
-<li>Verification that the bridge oracle property of Theorem 6.2 still
-holds under the relaxed covariance structure that motivates
-cluster-robust SEs in the first place.</li>
-<li>Sandwich consistency <em>after model selection</em>, i.e., that the
-CR1 sandwich evaluated at the bridge-selected support is a consistent
-estimator of the true asymptotic variance.</li>
+<li>That the bridge oracle property of Theorem 6.3 still holds under the
+relaxed covariance structure that motivates cluster-robust standard
+errors.</li>
+<li>That the CR1 sandwich evaluated on the bridge-selected support is
+consistent for the true asymptotic variance after model selection.</li>
 </ul>
-<p>These extensions are mechanically routine but conceptually
-non-trivial, and they are explicitly outside the package’s current
-scope. Until they land, <code>se_type = &quot;cluster&quot;</code> is exposed as
-an opt-in, clearly-labelled experimental feature.</p>
-<p><strong>Recommendation.</strong> Until the theory lands, treat
-<code>se_type = &quot;cluster&quot;</code> as a sensitivity check: report both
-<code>se_type = &quot;default&quot;</code> and <code>se_type = &quot;cluster&quot;</code> in
-applied work, comment on the gap, and lean on the default for headline
-numbers.</p>
+<p>Both extensions are outside the paper’s current scope. That’s why
+<code>se_type = &quot;cluster&quot;</code> is an opt-in experimental feature.
+Until the theory is in place, treat <code>se_type = &quot;cluster&quot;</code> as
+a sensitivity check—report both <code>se_type = &quot;default&quot;</code> and
+<code>se_type = &quot;cluster&quot;</code>, note any gap between them, and use the
+default for your main results.</p>
 </div>
-<div id="worked-example" class="section level2">
-<h2>3.3 Worked example</h2>
-<div class="sourceCode" id="cb3"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb3-1"><a href="#cb3-1" tabindex="-1"></a><span class="fu">set.seed</span>(<span class="dv">2026</span>)</span>
-<span id="cb3-2"><a href="#cb3-2" tabindex="-1"></a>sim_coefs <span class="ot">&lt;-</span> <span class="fu">genCoefs</span>(<span class="at">R =</span> <span class="dv">3</span>, <span class="at">T =</span> <span class="dv">6</span>, <span class="at">d =</span> <span class="dv">2</span>, <span class="at">density =</span> <span class="fl">0.5</span>, <span class="at">eff_size =</span> <span class="dv">2</span>)</span>
-<span id="cb3-3"><a href="#cb3-3" tabindex="-1"></a>sim_data  <span class="ot">&lt;-</span> <span class="fu">simulateData</span>(</span>
-<span id="cb3-4"><a href="#cb3-4" tabindex="-1"></a>  sim_coefs,</span>
-<span id="cb3-5"><a href="#cb3-5" tabindex="-1"></a>  <span class="at">N =</span> <span class="dv">120</span>,</span>
-<span id="cb3-6"><a href="#cb3-6" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> <span class="dv">1</span>,</span>
-<span id="cb3-7"><a href="#cb3-7" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> <span class="fl">0.5</span></span>
-<span id="cb3-8"><a href="#cb3-8" tabindex="-1"></a>)</span>
-<span id="cb3-9"><a href="#cb3-9" tabindex="-1"></a></span>
-<span id="cb3-10"><a href="#cb3-10" tabindex="-1"></a>res_default <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(sim_data)</span>
-<span id="cb3-11"><a href="#cb3-11" tabindex="-1"></a>res_cluster <span class="ot">&lt;-</span> <span class="fu">fetwfeWithSimulatedData</span>(sim_data, <span class="at">se_type =</span> <span class="st">&quot;cluster&quot;</span>)</span>
-<span id="cb3-12"><a href="#cb3-12" tabindex="-1"></a></span>
-<span id="cb3-13"><a href="#cb3-13" tabindex="-1"></a><span class="fu">c</span>(</span>
-<span id="cb3-14"><a href="#cb3-14" tabindex="-1"></a>  <span class="at">default =</span> res_default<span class="sc">$</span>att_se,</span>
-<span id="cb3-15"><a href="#cb3-15" tabindex="-1"></a>  <span class="at">cluster =</span> res_cluster<span class="sc">$</span>att_se</span>
-<span id="cb3-16"><a href="#cb3-16" tabindex="-1"></a>)</span>
-<span id="cb3-17"><a href="#cb3-17" tabindex="-1"></a><span class="co">#&gt;    default    cluster </span></span>
-<span id="cb3-18"><a href="#cb3-18" tabindex="-1"></a><span class="co">#&gt; 0.03444904 0.03576436</span></span></code></pre></div>
-<p>On this F1-conforming simulated panel the two SEs are similar by
-construction: the data-generating process satisfies F1, so the
-model-based SE is already valid and the cluster-robust SE estimates the
-same underlying variance. Under a deliberately serially-correlated DGP
-(or under heteroskedasticity, or higher-level clustering) the
-cluster-robust SE will typically be larger.</p>
+<div id="worked-cluster-comparison" class="section level2">
+<h2>Worked cluster comparison</h2>
+<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a>res_cluster <span class="ot">&lt;-</span> <span class="fu">fetwfe</span>(</span>
+<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a>  <span class="at">pdata =</span> sim_data<span class="sc">$</span>pdata,</span>
+<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a>  <span class="at">time_var =</span> sim_data<span class="sc">$</span>time_var,</span>
+<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a>  <span class="at">unit_var =</span> sim_data<span class="sc">$</span>unit_var,</span>
+<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a>  <span class="at">treatment =</span> sim_data<span class="sc">$</span>treatment,</span>
+<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a>  <span class="at">covs =</span> sim_data<span class="sc">$</span>covs,</span>
+<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a>  <span class="at">response =</span> sim_data<span class="sc">$</span>response,</span>
+<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a>  <span class="at">sig_eps_sq =</span> sim_data<span class="sc">$</span>sig_eps_sq,</span>
+<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a>  <span class="at">sig_eps_c_sq =</span> sim_data<span class="sc">$</span>sig_eps_c_sq,</span>
+<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a>  <span class="at">se_type =</span> <span class="st">&quot;cluster&quot;</span></span>
+<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a>)</span>
+<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a></span>
+<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a><span class="fu">c</span>(</span>
+<span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a>  <span class="at">default =</span> res_default<span class="sc">$</span>att_se,</span>
+<span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a>  <span class="at">cluster =</span> res_cluster<span class="sc">$</span>att_se</span>
+<span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a>)</span>
+<span id="cb4-17"><a href="#cb4-17" tabindex="-1"></a><span class="co">#&gt;   default   cluster </span></span>
+<span id="cb4-18"><a href="#cb4-18" tabindex="-1"></a><span class="co">#&gt; 0.1048660 0.1041626</span></span></code></pre></div>
+<p>On this simulated panel, the two standard errors are close by
+construction. Because the data-generating process satisfies Assumptions
+F1 and F2, the model-based SE is already valid and the cluster-robust SE
+estimates the same underlying variance. Under a serially correlated DGP,
+heteroskedasticity, or higher-level clustering, the cluster-robust SE
+will typically be larger.</p>
 <p>The <code>print()</code> and <code>summary()</code> methods label the
-SE so it is clear which one was used:</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb4-1"><a href="#cb4-1" tabindex="-1"></a><span class="fu">print</span>(res_cluster)</span>
-<span id="cb4-2"><a href="#cb4-2" tabindex="-1"></a><span class="co">#&gt; Fused Extended Two-Way Fixed Effects Results</span></span>
-<span id="cb4-3"><a href="#cb4-3" tabindex="-1"></a><span class="co">#&gt; ===========================================</span></span>
-<span id="cb4-4"><a href="#cb4-4" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb4-5"><a href="#cb4-5" tabindex="-1"></a><span class="co">#&gt; Overall Average Treatment Effect (ATT):</span></span>
-<span id="cb4-6"><a href="#cb4-6" tabindex="-1"></a><span class="co">#&gt;   Estimate:   -0.2148</span></span>
-<span id="cb4-7"><a href="#cb4-7" tabindex="-1"></a><span class="co">#&gt;   Std. Error (cluster-robust): 0.0358</span></span>
-<span id="cb4-8"><a href="#cb4-8" tabindex="-1"></a><span class="co">#&gt;   P-value:    1.894e-09</span></span>
-<span id="cb4-9"><a href="#cb4-9" tabindex="-1"></a><span class="co">#&gt;   Selected:   TRUE</span></span>
-<span id="cb4-10"><a href="#cb4-10" tabindex="-1"></a><span class="co">#&gt;   95% CI:    [-0.2849, -0.1447]</span></span>
-<span id="cb4-11"><a href="#cb4-11" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb4-12"><a href="#cb4-12" tabindex="-1"></a><span class="co">#&gt; Cohort Average Treatment Effects (CATT):</span></span>
-<span id="cb4-13"><a href="#cb4-13" tabindex="-1"></a><span class="co">#&gt;  Cohort Estimated TE         SE ConfIntLow ConfIntHigh     P_value selected</span></span>
-<span id="cb4-14"><a href="#cb4-14" tabindex="-1"></a><span class="co">#&gt;       2    0.0000000 0.00000000  0.0000000   0.0000000          NA    FALSE</span></span>
-<span id="cb4-15"><a href="#cb4-15" tabindex="-1"></a><span class="co">#&gt;       3   -0.5370618 0.05389132 -0.6426869  -0.4314368 2.15468e-23     TRUE</span></span>
-<span id="cb4-16"><a href="#cb4-16" tabindex="-1"></a><span class="co">#&gt;       4    0.0000000 0.00000000  0.0000000   0.0000000          NA    FALSE</span></span>
-<span id="cb4-17"><a href="#cb4-17" tabindex="-1"></a><span class="co">#&gt; </span></span>
-<span id="cb4-18"><a href="#cb4-18" tabindex="-1"></a><span class="co">#&gt; Model Details:</span></span>
-<span id="cb4-19"><a href="#cb4-19" tabindex="-1"></a><span class="co">#&gt;   Units (N)           : 120</span></span>
-<span id="cb4-20"><a href="#cb4-20" tabindex="-1"></a><span class="co">#&gt;   Time periods (T)    : 6</span></span>
-<span id="cb4-21"><a href="#cb4-21" tabindex="-1"></a><span class="co">#&gt;   Treated cohorts (R) : 3</span></span>
-<span id="cb4-22"><a href="#cb4-22" tabindex="-1"></a><span class="co">#&gt;   Covariates (d)      : 2</span></span>
-<span id="cb4-23"><a href="#cb4-23" tabindex="-1"></a><span class="co">#&gt;   Features (p)        : 62</span></span>
-<span id="cb4-24"><a href="#cb4-24" tabindex="-1"></a><span class="co">#&gt;   Selected size       : 16</span></span>
-<span id="cb4-25"><a href="#cb4-25" tabindex="-1"></a><span class="co">#&gt;   Lambda*             : 0.0925</span></span></code></pre></div>
-<p>The CATT SEs and confidence intervals in <code>catt_df</code> are
-recomputed from the same cluster-robust sandwich; the CATT p-values
-follow accordingly.</p>
+standard error so you can tell which option produced it:</p>
+<div class="sourceCode" id="cb5"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb5-1"><a href="#cb5-1" tabindex="-1"></a><span class="fu">print</span>(res_cluster)</span>
+<span id="cb5-2"><a href="#cb5-2" tabindex="-1"></a><span class="co">#&gt; Fused Extended Two-Way Fixed Effects Results</span></span>
+<span id="cb5-3"><a href="#cb5-3" tabindex="-1"></a><span class="co">#&gt; ===========================================</span></span>
+<span id="cb5-4"><a href="#cb5-4" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb5-5"><a href="#cb5-5" tabindex="-1"></a><span class="co">#&gt; Overall Average Treatment Effect (ATT):</span></span>
+<span id="cb5-6"><a href="#cb5-6" tabindex="-1"></a><span class="co">#&gt;   Estimate:   -0.8313</span></span>
+<span id="cb5-7"><a href="#cb5-7" tabindex="-1"></a><span class="co">#&gt;   Std. Error (cluster-robust): 0.1042</span></span>
+<span id="cb5-8"><a href="#cb5-8" tabindex="-1"></a><span class="co">#&gt;   P-value:    1.457e-15</span></span>
+<span id="cb5-9"><a href="#cb5-9" tabindex="-1"></a><span class="co">#&gt;   Selected:   TRUE</span></span>
+<span id="cb5-10"><a href="#cb5-10" tabindex="-1"></a><span class="co">#&gt;   95% CI:    [-1.0354, -0.6271]</span></span>
+<span id="cb5-11"><a href="#cb5-11" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb5-12"><a href="#cb5-12" tabindex="-1"></a><span class="co">#&gt; Cohort Average Treatment Effects (CATT) [simultaneous 95% CI]:</span></span>
+<span id="cb5-13"><a href="#cb5-13" tabindex="-1"></a><span class="co">#&gt;  cohort   estimate         se     ci_low    ci_high      p_value selected</span></span>
+<span id="cb5-14"><a href="#cb5-14" tabindex="-1"></a><span class="co">#&gt;       2 -0.4115949 0.06057451 -0.5468233 -0.2763665 2.168443e-11     TRUE</span></span>
+<span id="cb5-15"><a href="#cb5-15" tabindex="-1"></a><span class="co">#&gt;       3 -1.6779650 0.13059071 -1.9694998 -1.3864302 8.708648e-38     TRUE</span></span>
+<span id="cb5-16"><a href="#cb5-16" tabindex="-1"></a><span class="co">#&gt;       4  0.0000000 0.00000000  0.0000000  0.0000000           NA    FALSE</span></span>
+<span id="cb5-17"><a href="#cb5-17" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb5-18"><a href="#cb5-18" tabindex="-1"></a><span class="co">#&gt; Event-Study Average Treatment Effects (per event time) [simultaneous 95% CI]:</span></span>
+<span id="cb5-19"><a href="#cb5-19" tabindex="-1"></a><span class="co">#&gt;  event_time n_cohorts   estimate        se     ci_low    ci_high      p_value</span></span>
+<span id="cb5-20"><a href="#cb5-20" tabindex="-1"></a><span class="co">#&gt;           0         3  0.0000000 0.0000000  0.0000000  0.0000000           NA</span></span>
+<span id="cb5-21"><a href="#cb5-21" tabindex="-1"></a><span class="co">#&gt;           1         3 -0.6708459 0.1163172 -0.9461998 -0.3954920 2.075644e-08</span></span>
+<span id="cb5-22"><a href="#cb5-22" tabindex="-1"></a><span class="co">#&gt;           2         3 -0.6708459 0.1163172 -0.9461998 -0.3954920 2.075644e-08</span></span>
+<span id="cb5-23"><a href="#cb5-23" tabindex="-1"></a><span class="co">#&gt;           3         2 -3.0008214 0.1907395 -3.4523527 -2.5492900 9.047143e-56</span></span>
+<span id="cb5-24"><a href="#cb5-24" tabindex="-1"></a><span class="co">#&gt;           4         1  0.1683984 0.2513507 -0.4266159  0.7634127 8.572567e-01</span></span>
+<span id="cb5-25"><a href="#cb5-25" tabindex="-1"></a><span class="co">#&gt; </span></span>
+<span id="cb5-26"><a href="#cb5-26" tabindex="-1"></a><span class="co">#&gt; Model Details:</span></span>
+<span id="cb5-27"><a href="#cb5-27" tabindex="-1"></a><span class="co">#&gt;   Units (N)           : 120</span></span>
+<span id="cb5-28"><a href="#cb5-28" tabindex="-1"></a><span class="co">#&gt;   Time periods (T)    : 6</span></span>
+<span id="cb5-29"><a href="#cb5-29" tabindex="-1"></a><span class="co">#&gt;   Treated cohorts (G) : 3</span></span>
+<span id="cb5-30"><a href="#cb5-30" tabindex="-1"></a><span class="co">#&gt;   Covariates (d)      : 2</span></span>
+<span id="cb5-31"><a href="#cb5-31" tabindex="-1"></a><span class="co">#&gt;   Features (p)        : 62</span></span>
+<span id="cb5-32"><a href="#cb5-32" tabindex="-1"></a><span class="co">#&gt;   Selected size       : 26</span></span>
+<span id="cb5-33"><a href="#cb5-33" tabindex="-1"></a><span class="co">#&gt;   Lambda*             : 0.0122</span></span></code></pre></div>
+<p>The CATT standard errors and confidence intervals in
+<code>catt_df</code> come from the same cluster-robust sandwich, and the
+CATT p-values update along with them.</p>
 </div>
+</div>
+<div id="choosing-the-bridge-penalty-parameter-lambda" class="section level1">
+<h1>Choosing the bridge penalty parameter <code>lambda</code></h1>
+<p>By default, <code>fetwfe()</code> and <code>betwfe()</code> choose
+the bridge penalty <code>lambda</code> using 10-fold cross-validation
+via <code>grpreg::cv.grpreg</code>. You can also opt into BIC selection
+over the same <code>grpreg</code> grid by passing
+<code>lambda_selection = &quot;bic&quot;</code>.</p>
+<p>In moderate dimensions, <code>fetwfe()</code> with BIC tracks CV
+closely, though CV still achieves higher CI coverage for
+<code>betwfe()</code>. On the <code>bacondecomp::divorce</code> dataset,
+<code>fetwfe()</code> with BIC selects 1 feature where CV selects 36,
+and <code>betwfe()</code> selects 7 versus 16. So <code>&quot;cv&quot;</code> is
+the default and recommended choice.</p>
+<p>Both selection paths populate <code>lambda_star</code> and
+<code>lambda_star_model_size</code> the same way, and only the selection
+criterion differs. The CV path also records
+<code>lambda_selection</code>, <code>cv_folds</code>, and
+<code>cv_seed</code> on the returned object. By default,
+<code>cv_seed</code> is <code>as.integer(N * T)</code>, which makes
+repeated calls on the same dataset reproducible without you having to
+pass a seed.</p>
+<p>To control the CV fold assignment directly, pass
+<code>cv_folds</code> and <code>cv_seed</code>:</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode r"><code class="sourceCode r"><span id="cb6-1"><a href="#cb6-1" tabindex="-1"></a>fit_cv <span class="ot">&lt;-</span> <span class="fu">fetwfe</span>(..., <span class="at">cv_folds =</span> <span class="dv">20</span><span class="dt">L</span>, <span class="at">cv_seed =</span> <span class="dv">42</span><span class="dt">L</span>)</span></code></pre></div>
 </div>
 <div id="references" class="section level1">
 <h1>References</h1>
@@ -651,6 +904,9 @@ Journal of Economics</em> 119(1), 249–275.</p>
 <p>Faletto, G. (2025). “Fused Extended Two-Way Fixed Effects for
 Difference-in-Differences with Staggered Adoptions.” <em>arXiv
 preprint</em> <a href="https://arxiv.org/abs/2312.05985">arXiv:2312.05985</a>.</p>
+<p>Kock, A. B. (2013). “Oracle Efficient Variable Selection in Random
+and Fixed Effects Panel Data Models.” <em>Econometric Theory</em> 29(1),
+115–152.</p>
 <p>Liang, K.-Y., &amp; Zeger, S. L. (1986). “Longitudinal data analysis
 using generalized linear models.” <em>Biometrika</em> 73(1), 13–22.</p>
 </div>

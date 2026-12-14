@@ -4,25 +4,160 @@
 \alias{genCoefs}
 \title{Generate Coefficient Vector for Data Generation}
 \usage{
-genCoefs(R, T, d, density, eff_size, seed = NULL)
+genCoefs(
+  G = NULL,
+  T,
+  d,
+  density,
+  eff_size,
+  fusion_structure = c("cohort", "event_study"),
+  assignment_type = c("marginal", "multinomial", "ordered"),
+  assignment_strength = 1,
+  assignment_interactions = NULL,
+  assignment_interaction_strength = NULL,
+  n_signal_cohorts = NULL,
+  treat_base_levels = NULL,
+  seed = NULL,
+  verbose = FALSE,
+  R = NULL
+)
 }
 \arguments{
-\item{R}{Integer. The number of treated cohorts (treatment is assumed to start in periods 2 to
-\code{R + 1}).}
+\item{G}{Optional integer. The number of treated cohorts (treatment is assumed to start in periods 2 to
+\code{G + 1}). Defaults to \code{NULL}; supply either \code{G} or the
+deprecated alias \code{R} (described below).}
 
 \item{T}{Integer. The total number of time periods.}
 
 \item{d}{Integer. The number of time-invariant covariates. If \code{d > 0}, additional terms
 corresponding to covariate main effects and interactions are included in \code{beta}.}
 
-\item{density}{Numeric in (0,1). The probability that any given entry in the initial sparse
-coefficient vector \code{theta} is nonzero.}
+\item{density}{Numeric in (0,1]. The probability that any given entry in the initial
+coefficient vector \code{theta} is nonzero. \code{density = 1} gives a fully dense
+(non-sparse) coefficient vector. A \code{density} so small that an all-zero draw is
+near-certain is rejected rather than retried forever: the coefficient draw is retried
+at most 10,000 times and then errors.}
 
 \item{eff_size}{Numeric. The magnitude used to scale nonzero entries in \code{theta}. Each
 nonzero entry is set to \code{eff_size} or \code{-eff_size} (with a 60 percent chance for a
 positive value).}
 
-\item{seed}{(Optional) Integer. Seed for reproducibility.}
+\item{fusion_structure}{Character. One of \code{"cohort"} (default) or
+\code{"event_study"}. Controls the basis in which the true treatment-effect
+coefficients are sparse. Under \code{"cohort"} the sparse transformed
+coefficients \code{theta} are mapped back through the default two-way
+(cohort) inverse fusion transform (byte-identical to previous behavior);
+under \code{"event_study"} they are mapped through the event-study inverse
+fusion transform, so the true treatment effects are sparse in the
+event-study basis (effects sharing the same time since treatment,
+\eqn{e = t - g}, tend to be equal across cohorts). This is the
+simulation-side companion to the \code{fusion_structure} argument of
+\code{fetwfe()}.}
+
+\item{assignment_type}{Character. One of \code{"marginal"} (default),
+\code{"multinomial"}, or \code{"ordered"}. Selects the data-generating
+process for cohort assignment in \code{simulateData()}.
+\itemize{
+\item \code{"marginal"}: each unit's cohort is drawn uniformly,
+independent of its covariates. Original pre-1.14.0 behavior,
+preserved byte-identically.
+\item \code{"multinomial"}: cohort assignment follows a
+multinomial-logit propensity-score model
+\eqn{\pi_g(x) = \exp(\gamma_g^\top x) / \sum_{g'} \exp(\gamma_{g'}^\top x)}{pi_g(x) = exp(gamma_g' x) / sum_g' exp(gamma_g'' x)}
+with \eqn{\gamma_0 \equiv 0}{gamma_0 = 0} (never-treated reference).
+Requires \eqn{d \ge 1}{d >= 1}.
+\item \code{"ordered"}: cohort assignment follows a proportional-odds
+(ordered-logit) model with cumulative probabilities
+\eqn{P(W \le g | x) = \mathrm{plogis}(\alpha_g - \gamma^\top x)}{P(W <= g | x) = plogis(alpha_g - gamma' x)}.
+Cutpoints \eqn{\alpha_g}{alpha_g} are chosen so the marginal cohort
+probabilities are approximately uniform 1/(G + 1). Requires
+\eqn{d \ge 1}{d >= 1}.
+}}
+
+\item{assignment_strength}{Non-negative numeric scalar. Scales the logit
+coefficients in the propensity-score model. \code{0} reduces both
+non-marginal types to the uniform marginal distribution by construction.
+Larger values produce stronger covariate-cohort coupling. Defaults to
+\code{1.0}. Ignored when \code{assignment_type = "marginal"}.}
+
+\item{assignment_interactions}{Optional. A list of length-2 integer
+vectors, each naming a pair of covariate indices \eqn{(j, k)} in
+\eqn{[1, d]} whose elementwise product \eqn{x_{i,j} \cdot x_{i,k}}{x_{i,j} * x_{i,k}}
+enters the propensity model as an additional column. Self-interactions
+\code{c(j, j)} are allowed and yield a quadratic term \eqn{x_j^2}.
+Unordered pairs are canonicalized to \code{c(min(j, k), max(j, k))}
+and duplicates are silently deduplicated (inspect
+\code{coefs$assignment_coefs$interactions} on the returned object to
+verify the retained list). The interaction columns enter the
+propensity model only; the outcome model continues to use the
+original covariates. Defaults to \code{NULL} (no interactions ---
+v1.14.0 behavior is preserved byte-identically). Passing \code{list()}
+(empty list) is treated as equivalent to \code{NULL} --- no interactions
+specified, behavior is identical to the v1.14.0 marginal-cohort path
+within \code{multinomial} / \code{ordered} DGPs. Errors when
+\code{assignment_type = "marginal"} (the marginal DGP has no
+propensity model to augment). New in 1.14.1.}
+
+\item{assignment_interaction_strength}{Optional non-negative numeric
+scalar. Scales the Gaussian draws of the interaction coefficients
+independently of \code{assignment_strength}. Defaults to \code{NULL},
+which means "fall through to \code{assignment_strength}". Useful when
+stress-testing whether the nonlinear-propensity angle alone drives
+downstream differences (without simultaneously cranking the linear
+angle). Ignored when \code{assignment_interactions = NULL}. New in
+1.14.1.}
+
+\item{n_signal_cohorts}{(Optional) Targeted-sparsity mode (#332). A single
+positive integer \code{k} in \code{1..(G - 1)}. When supplied, the
+coefficient vector is built \emph{deterministically} with the treatment
+signal placed on exactly \code{k} cohorts' fused base levels (and the
+covariate / interaction blocks left at zero), giving \code{||theta||_0 = k}
+non-zeros with a guaranteed non-zero, \emph{heterogeneous} cohort effect
+(overall ATT \eqn{\neq 0}{!= 0} and positive cohort-weight variance \eqn{V_2 > 0}).
+This produces the simultaneously sparse and non-degenerate
+high-dimensional (\eqn{p \ge NT}{p >= NT}) data-generating process the desparsified /
+nodewise debiased-ATT coverage study needs, which the default uniform
+\code{density} placement cannot (it almost never lands signal on the tiny
+treatment-effect coordinate block). Cohort 1 is held at the baseline and
+cohorts \code{2..(k + 1)} receive the distinct magnitudes
+\code{eff_size * (1, 2, ..., k)} (so \code{eff_size} must be non-zero).
+Defaults to \code{NULL}; \code{NULL} (with \code{treat_base_levels = NULL})
+is the unchanged, byte-identical uniform-\code{density} behavior. Mutually
+exclusive with \code{treat_base_levels}.}
+
+\item{treat_base_levels}{(Optional) Targeted-sparsity mode (#332), explicit
+form. A finite numeric vector of length \code{G} giving each cohort's fused
+base level directly (placed on \code{getTreatInds()[getFirstInds()]}); every
+other coordinate is left at zero, so \code{||theta||_0} is the number of
+non-zero entries. Note these are \emph{fused} base levels, not the per-cohort
+ATTs: under \code{fusion_structure = "cohort"} a vector
+\code{(b_1, ..., b_G)} maps to the cumulative cohort effects
+\code{cumsum(b)} (e.g. \code{c(0, m, 0)} gives cohort ATTs \code{(0, m, m)}),
+and \code{"event_study"} uses a different but still heterogeneity-preserving
+map. The result must be non-degenerate and heterogeneous (\eqn{V_2 > 0}); an
+all-zero or constant-effect specification is rejected. Defaults to
+\code{NULL}. Mutually exclusive with \code{n_signal_cohorts}.}
+
+\item{seed}{(Optional) Integer. Seed for reproducibility. If supplied, must
+be within \code{+/- .Machine$integer.max} --- and because the two offsets
+below are derived from it, the usable maximum here is
+\code{.Machine$integer.max - 2}. Three
+deterministic offsets share this seed: the main coefficient draw uses
+\code{seed}; the assignment coefficients use \code{seed + 1L}; the
+Monte Carlo integration in \code{getTes()} uses \code{seed + 2L}.
+\code{NA} (or \code{NULL}) means "draw from the ambient random-number
+generator" --- no \code{set.seed()} is called, so any preceding
+\code{set.seed()} is respected and the result varies across calls.}
+
+\item{verbose}{Logical. If \code{TRUE}, emit a \code{message()} when
+\code{assignment_interactions} canonicalization removes duplicate or
+unordered pairs (e.g., when the user passes both \code{c(1, 2)} and
+\code{c(2, 1)}). Default \code{FALSE} (silent --- users can verify the
+final canonical list via \code{coefs$assignment_coefs$interactions}).}
+
+\item{R}{Deprecated. The former name for \code{G}; still accepted with a
+deprecation warning, and will be removed in a future release. Use
+\code{G}.}
 }
 \value{
 An object of class \code{"FETWFE_coefs"}, which is a list containing:
@@ -33,41 +168,122 @@ transform.}
 space. \code{theta} is a sparse vector, which aligns with an assumption that deviations from the
 restrictions encoded in the FETWFE model are sparse. \code{beta} is derived from
 \code{theta}.}
-\item{R}{The provided number of treated cohorts.}
+\item{fusion_structure}{The fusion structure (\code{"cohort"} or
+\code{"event_study"}) used to build the treatment-effect coefficients.}
+\item{G}{The provided number of treated cohorts.}
+\item{R}{Deprecated alias for \code{G}, retained for backward
+compatibility; populated with the same value. Use \code{G}. Will be
+removed in a future release.}
 \item{T}{The provided number of time periods.}
 \item{d}{The provided number of covariates.}
 \item{seed}{The provided seed.}
+\item{assignment_type}{The selected cohort-assignment DGP
+(\code{"marginal"} / \code{"multinomial"} / \code{"ordered"}).
+New in 1.14.0.}
+\item{assignment_strength}{The scaling factor applied to the assignment
+coefficients. New in 1.14.0.}
+\item{assignment_interaction_strength}{The scaling factor applied to
+the interaction coefficients. \code{NULL} when no interactions
+were specified or when the user passed \code{NULL} (the
+fall-through default). New in 1.14.1.}
+\item{assignment_coefs}{\code{NULL} when
+\code{assignment_type = "marginal"}; otherwise a list with elements
+\code{type}, \code{strength}, \code{coefs} (the gamma matrix or
+vector), and (for ordered) \code{cutpoints}. Starting in 1.14.1,
+\code{assignment_coefs} also carries the sub-slots
+\code{interactions} (the canonicalized + deduplicated list of
+pairs, or \code{NULL}), \code{delta} (the interaction coefficient
+matrix for multinomial or vector for ordered, or \code{NULL}),
+and \code{interaction_strength} (the effective scaling factor
+used for the \code{delta} draws, or \code{NULL} when no
+interactions). New in 1.14.0; \code{interactions}, \code{delta},
+and \code{interaction_strength} sub-slots new in 1.14.1.}
 }
 }
 \description{
 This function generates a coefficient vector \code{beta} for simulation studies of the fused
 extended two-way fixed effects estimator. It returns an S3 object of class
-\code{"FETWFE_coefs"} containing \code{beta} along with simulation parameters \code{R},
+\code{"FETWFE_coefs"} containing \code{beta} along with simulation parameters \code{G},
 \code{T}, and \code{d}. See the simulation studies section of Faletto (2025) for details.
 }
 \details{
+Optional arguments \code{assignment_type} and \code{assignment_strength}
+control whether cohort membership in the simulated panel is drawn
+marginally (independent of the covariates, the original behavior) or from
+a covariate-dependent propensity-score model --- either a multinomial-logit
+or an ordered-logit (proportional-odds) model. The default
+\code{assignment_type = "marginal"} preserves the pre-1.14.0 behavior
+byte-identically. See \code{vignette("simulation_vignette", package = "fetwfe")}
+for worked examples.
+
 The length of \code{beta} is given by
-\deqn{p = R + (T - 1) + d + dR + d(T - 1) + \mathit{num\_treats} + (\mathit{num\_treats} \times d)}{p = R + (T - 1) + d + dR + d(T - 1) + num_treats + (num_treats * d)},
+\deqn{p = G + (T - 1) + d + dG + d(T - 1) + \mathit{num\_treats} + (\mathit{num\_treats} \times d)}{p = G + (T - 1) + d + dG + d(T - 1) + num_treats + (num_treats * d)},
 where the number of treatment parameters is defined as
-\deqn{\mathit{num\_treats} = T \times R - \frac{R(R+1)}{2}}{num_treats = T * R - R(R+1)/2}.
+\deqn{\mathit{num\_treats} = T \times G - \frac{G(G+1)}{2}}{num_treats = T * G - G(G+1)/2}.
 
 The function operates in two steps:
 \enumerate{
 \item It first creates a sparse vector \code{theta} of length \eqn{p}, with nonzero entries
 occurring with probability \code{density}. Nonzero entries are set to \code{eff_size} or
-\code{-eff_size} (with a 60\\% chance for a positive value).
+\code{-eff_size} (with a 60\% chance for a positive value).
 \item The full coefficient vector \code{beta} is then computed by applying an inverse fusion
-transform to \code{theta} using internal routines (e.g.,
-\code{genBackwardsInvFusionTransformMat()} and \code{genInvTwoWayFusionTransformMat()}).
+transform to \code{theta} using internal routines:
+\code{genBackwardsInvFusionTransformMat()} for the fixed-effect blocks and,
+for the base treatment-effect block and (when \code{d > 0}) each
+covariate-by-treatment interaction block,
+\code{genInvTwoWayFusionTransformMat()} when
+\code{fusion_structure = "cohort"} or \code{genInvEventStudyFusionTransformMat()}
+when \code{fusion_structure = "event_study"}.
 }
+
+The multinomial-logit and proportional-odds reference DGPs are the
+canonical parametric propensity-score models named in Faletto (2025);
+the propensity-weighted population-truth aggregation matches
+Eq. \code{att.estimator.weighted}.
+
+Note on the random-number generator: passing an explicit numeric
+\code{seed} calls \code{set.seed(seed)} internally and \strong{leaves the
+global RNG advanced} after the call returns. This is deliberate --- it
+makes a simulation both reproducible (the same \code{seed} always yields
+the same coefficients) and varying (drawing data afterwards consumes the
+advanced stream). To draw from / preserve the ambient random stream
+instead --- without calling \code{set.seed()} --- pass \code{seed = NA}
+(or \code{seed = NULL}).
 }
 \examples{
 \dontrun{
   # Generate coefficients
-  coefs <- genCoefs(R = 5, T = 30, d = 12, density = 0.1, eff_size = 2, seed = 123)
+  coefs <- genCoefs(G = 5, T = 30, d = 12, density = 0.1, eff_size = 2, seed = 123)
 
   # Simulate data using the coefficients
-  sim_data <- simulateData(coefs, N = 120, sig_eps_sq = 5, sig_eps_c_sq = 5)
+  sim_data <- simulateData(coefs, N = 120, sig_eps_sq = 5, sig_eps_c_sq = 5, seed = 123)
+
+  # Event-study-sparse truth: treatment effects that share the same time
+  # since treatment are fused across cohorts (the simulation-side companion
+  # to fetwfe()'s fusion_structure = "event_study").
+  coefs_es <- genCoefs(
+    G = 5, T = 30, d = 12, density = 0.1, eff_size = 2,
+    fusion_structure = "event_study", seed = 123
+  )
+
+  # Covariate-dependent cohort assignment: multinomial-logit DGP
+  coefs_mn <- genCoefs(
+    G = 5, T = 30, d = 12, density = 0.1, eff_size = 2,
+    assignment_type = "multinomial", assignment_strength = 1.0,
+    seed = 123
+  )
+  sim_mn <- simulateData(coefs_mn, N = 120, sig_eps_sq = 5, sig_eps_c_sq = 5, seed = 123)
+
+  # Covariate-dependent cohort assignment with nonlinear propensity
+  # (multinomial-logit + a single x1*x2 interaction term in the propensity
+  # model only; outcome model continues to use plain X):
+  coefs_int <- genCoefs(
+    G = 5, T = 30, d = 12, density = 0.1, eff_size = 2,
+    assignment_type = "multinomial",
+    assignment_interactions = list(c(1, 2)),
+    assignment_interaction_strength = 1.5,
+    seed = 123
+  )
 }
 
 }
@@ -76,4 +292,12 @@ Faletto, G (2025). Fused Extended Two-Way Fixed Effects for
 Difference-in-Differences with Staggered Adoptions.
 \emph{arXiv preprint arXiv:2312.05985}.
 \url{https://arxiv.org/abs/2312.05985}.
+}
+\seealso{
+\code{\link{fetwfe}}, whose \code{fusion_structure} argument this
+mirrors on the estimation side;
+\code{vignette("fusion_structure_vignette", package = "fetwfe")} for the
+cohort-vs-event-study distinction, and
+\code{vignette("simulation_vignette", package = "fetwfe")} for the full
+simulation pipeline.
 }
